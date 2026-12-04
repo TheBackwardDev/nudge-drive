@@ -171,6 +171,7 @@ class ApiClient(val session: SessionStore, val base: String, private val userAge
     private fun responseCount(r: Response): Int { var n = 1; var p = r.priorResponse; while (p != null) { n++; p = p.priorResponse }; return n }
 
     private val plain: OkHttpClient = OkHttpClient.Builder()
+        .dns(SecureDns) // gets past providers that block the server's domain at the DNS level
         .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
 
     /** Authenticated client (also used by Coil and ExoPlayer). */
