@@ -9,6 +9,7 @@ import { hashPassword } from '../../utils/password.js'
 import { createOAuthClient, syncGoogleQuota, startGoogleDriveImport, getImportStatus } from '../google/google.service.js'
 import { syncS3Quota, testS3Connection } from '../s3/s3.service.js'
 import { PHOTOS_SCOPE } from '../storage/free-up-photos.js'
+import { PHOTOS_UPLOAD_SCOPES } from '../photo-albums/photo-album.routes.js'
 import { cancelJob } from '../storage/free-up.js'
 
 export const connectedAccountRouter = Router()
@@ -65,7 +66,8 @@ connectedAccountRouter.get('/', requireAuth, async (req: AuthRequest, res, next)
 })
 
 async function createGoogleConnectUrl(req: AuthRequest) {
-  // photos=1 also asks for "read the Google Photos I pick" (Free up space); hint picks the right account.
+  // photos=1 also asks for "read the Google Photos I pick" (Free up space), photos=upload for "add to my
+  // Google Photos" (Send to Google Photos); hint picks the right account.
   const query = z.object({ providerConfigId: z.string().min(1).optional(), photos: z.string().optional(), hint: z.string().email().optional() }).parse(req.query)
   const config = query.providerConfigId
     ? await prisma.providerConfig.findFirstOrThrow({ where: { id: query.providerConfigId, OR: [{ userId: req.user!.id }, { userId: null }], provider: 'google_drive', status: 'active' } })
@@ -77,7 +79,7 @@ async function createGoogleConnectUrl(req: AuthRequest) {
     access_type: 'offline',
     prompt: 'consent',
     include_granted_scopes: true,
-    scope: [...(config.scopes as string[]), ...(query.photos === '1' ? [PHOTOS_SCOPE] : [])],
+    scope: [...(config.scopes as string[]), ...(query.photos === '1' ? [PHOTOS_SCOPE] : []), ...(query.photos === 'upload' ? PHOTOS_UPLOAD_SCOPES : [])],
     ...(query.hint ? { login_hint: query.hint } : {}),
     state,
   })

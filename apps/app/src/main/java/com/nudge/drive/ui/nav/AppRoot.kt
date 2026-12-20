@@ -73,6 +73,7 @@ object Routes {
     const val Notifications = "notifications"; const val Settings = "settings"; const val Backup = "backup"
     const val Folders = "folders"; const val Nearby = "nearby"
     const val FreeUp = "freeup/{id}"; fun freeUp(accountId: String) = "freeup/$accountId"
+    const val Photos = "photos"
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -191,6 +192,7 @@ private fun AppGraph(c: AppContainer) {
                 composable(Routes.Folders) { Scoped { com.nudge.drive.ui.screens.folders.AllFoldersScreen(c, nav) } }
                 composable(Routes.FreeUp) { e -> Scoped { com.nudge.drive.ui.screens.drives.FreeUpScreen(c, nav, e.arguments?.getString("id") ?: "") } }
                 composable(Routes.Nearby) { Scoped { com.nudge.drive.ui.screens.nearby.NearbyScreen(c, nav) } }
+                composable(Routes.Photos) { Scoped { com.nudge.drive.ui.screens.photos.PhotosScreen(c, nav) } }
             }
             // Files shared in from other apps, and "getting it ready to share" progress.
             com.nudge.drive.ui.screens.share.SaveSharedSheet(c)

@@ -46,6 +46,8 @@ class AppContainer(app: Application) {
         t.onUnreadable = { n -> toasts.tryEmit(ToastMsg(if (n == 1) "Couldn't read that file. Try sharing it again." else "Couldn't read $n of the files. Try sharing them again.")) }
     }
     val backup = com.nudge.drive.data.BackupManager(app, repo, transfers, notices)
+    /** "Send to Google Photos" upload queue. */
+    val photoUploads = com.nudge.drive.data.PhotoUploads(app, repo, notices)
 
     val shareOut = com.nudge.drive.data.ShareOut(app, repo, transfers, scope) { toast(it) }
     val nearby = com.nudge.drive.data.NearbyShare(app, scope) {
@@ -80,7 +82,7 @@ class AppContainer(app: Application) {
             var previous: String? = null
             session.user.map { it?.id }.distinctUntilChanged().collect { id ->
                 if (previous != null && id != previous) {
-                    backup.reset(); notices.clear(); fileCache.clear(); viewerList = emptyList()
+                    backup.reset(); photoUploads.reset(); notices.clear(); fileCache.clear(); viewerList = emptyList()
                     nearby.stop(); nearby.clearOutgoing()
                 }
                 if (id != null) previous = id

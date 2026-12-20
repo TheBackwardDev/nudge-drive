@@ -31,6 +31,7 @@ model User {
   workspaceInvitesSent WorkspaceInvite[] @relation("WorkspaceInvitesSent")
   uploadRoutingPolicy UploadRoutingPolicy?
   apiKeys       ApiKey[]
+  photoAlbums   PhotoAlbum[]
   emailVerifications EmailVerification[]
 
   @@map("users")
@@ -175,6 +176,7 @@ model ConnectedAccount {
   folders               Folder[]
   uploadSessions        UploadSession[]
   s3StorageConfig       S3StorageConfig?
+  photoAlbums           PhotoAlbum[]
 
   @@unique([userId, provider, providerAccountId])
   @@index([userId])
@@ -371,4 +373,43 @@ model WorkspaceInvite {
   @@index([inviteeEmail])
   @@index([targetType, targetId])
   @@map("workspace_invites")
+}
+
+/// An album Nudge made in one Google account's Google Photos ("Send to Google Photos").
+model PhotoAlbum {
+  id                 String           @id @default(uuid()) @db.Char(36)
+  userId             String           @map("user_id") @db.Char(36)
+  connectedAccountId String           @map("connected_account_id") @db.Char(36)
+  name               String           @db.VarChar(191)
+  googleAlbumId      String           @map("google_album_id") @db.VarChar(191)
+  productUrl         String?          @map("product_url") @db.Text
+  itemCount          Int              @default(0) @map("item_count")
+  totalBytes         BigInt           @default(0) @map("total_bytes")
+  createdAt          DateTime         @default(now()) @map("created_at")
+  updatedAt          DateTime         @updatedAt @map("updated_at")
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  connectedAccount   ConnectedAccount @relation(fields: [connectedAccountId], references: [id], onDelete: Cascade)
+  items              PhotoAlbumItem[]
+
+  @@index([userId, createdAt])
+  @@index([connectedAccountId])
+  @@map("photo_albums")
+}
+
+/// One photo/video that Google Photos confirmed (it has a Google media item id).
+model PhotoAlbumItem {
+  id                String     @id @default(uuid()) @db.Char(36)
+  albumId           String     @map("album_id") @db.Char(36)
+  fileName          String     @map("file_name") @db.VarChar(255)
+  sizeBytes         BigInt     @default(0) @map("size_bytes")
+  mimeType          String?    @map("mime_type") @db.VarChar(127)
+  takenAt           DateTime?  @map("taken_at")
+  deviceKey         String?    @map("device_key") @db.VarChar(191)
+  googleMediaItemId String     @map("google_media_item_id") @db.VarChar(191)
+  productUrl        String?    @map("product_url") @db.Text
+  createdAt         DateTime   @default(now()) @map("created_at")
+  album             PhotoAlbum @relation(fields: [albumId], references: [id], onDelete: Cascade)
+
+  @@index([albumId, createdAt])
+  @@map("photo_album_items")
 }

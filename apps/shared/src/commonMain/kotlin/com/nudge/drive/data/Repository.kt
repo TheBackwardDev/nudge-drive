@@ -78,6 +78,16 @@ class Repository(private val api: ApiClient, val webBase: String) {
     suspend fun freeUpStatus(id: String) = api.get<FreeUpJobResponse>("/storage/free-up/$id/status").job
     suspend fun freeUpCancel(id: String) = api.post<FreeUpJobResponse>("/storage/free-up/$id/cancel").job
     suspend fun freeUpClear(id: String) = api.delete<StatusResponse>("/storage/free-up/$id/job")
+    // Send to Google Photos
+    suspend fun photoAlbums(fresh: Boolean = false) = api.get<PhotoAlbumsResponse>("/photo-albums" + if (fresh) "?fresh=1" else "")
+    suspend fun photoUploadGrant(accountId: String, code: String) = api.post<StatusResponse>("/photo-albums/accounts/$accountId/grant", jsonOf("code" to code))
+    suspend fun photoUploadConnectUrl(email: String): String =
+        api.get<UrlResponse>("/connected-accounts/google/connect-url?photos=upload&hint=${enc(email)}").url ?: error("No Google config on server.")
+    suspend fun createPhotoAlbum(accountId: String, name: String) = api.post<PhotoAlbumResponse>("/photo-albums", jsonOf("accountId" to accountId, "name" to name)).album
+    suspend fun photoUploadPass(albumId: String) = api.post<PhotoUploadPass>("/photo-albums/$albumId/upload-pass")
+    suspend fun addPhotoItems(albumId: String, items: List<kotlinx.serialization.json.JsonObject>) =
+        api.post<PhotoItemsResponse>("/photo-albums/$albumId/items", jsonOf("items" to items)).results
+    suspend fun forgetPhotoAlbum(albumId: String) = api.delete<StatusResponse>("/photo-albums/$albumId")
     suspend fun freeUpPhotosGrant(id: String, code: String) = api.post<StatusResponse>("/storage/free-up/$id/photos/grant", jsonOf("code" to code))
     suspend fun freeUpPhotosSession(id: String) = api.post<PhotosSessionResponse>("/storage/free-up/$id/photos/session").session
     suspend fun freeUpPhotosSessionStatus(id: String, sessionId: String) = api.get<PhotosSessionResponse>("/storage/free-up/$id/photos/session/$sessionId").session

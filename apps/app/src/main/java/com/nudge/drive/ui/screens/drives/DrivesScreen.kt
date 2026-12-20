@@ -243,6 +243,25 @@ fun DrivesScreen(c: AppContainer, vm: DrivesViewModel) {
             }
         }
         item { AccountsCard(vm, onOptions = { options = it }, onRouting = { routingOpen = true }, onFreeUp = { c.pendingRoute.value = com.nudge.drive.ui.nav.Routes.freeUp(it.id) }) }
+        if (vm.accounts.any { it.isGoogle }) item {
+            // Send to Google Photos: phone photos/videos into a Google Photos album, then free up the phone.
+            val shape = RoundedCornerShape(22.dp)
+            Row(
+                Modifier.fillMaxWidth().clip(shape).background(Nd.Glass).border(1.dp, Nd.GlassBorder, shape)
+                    .bounceClick { c.pendingRoute.value = com.nudge.drive.ui.nav.Routes.Photos }.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(Nd.Mist), contentAlignment = Alignment.Center) {
+                    Icon(Lucide.Images, null, tint = Nd.Iris, modifier = Modifier.size(22.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Send to Google Photos", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                    Text("Put phone photos & videos into albums, then free up the phone", style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+                }
+                Icon(Lucide.ChevronRight, null, tint = Nd.Muted)
+            }
+        }
         item {
             PrimaryButton(
                 if (provider == "google") "Connect Google Drive" else "Add S3 bucket",

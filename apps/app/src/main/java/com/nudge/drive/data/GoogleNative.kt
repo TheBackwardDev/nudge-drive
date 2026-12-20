@@ -151,3 +151,23 @@ suspend fun AppContainer.googlePhotosAccess(accountId: String, email: String): B
         is GoogleNative.Result.Code -> { repo.freeUpPhotosGrant(accountId, r.code); true }
     }
 }
+
+/** "Add to my Google Photos" + "see what Nudge added" (Send to Google Photos). */
+val PHOTOS_UPLOAD_SCOPES = listOf(
+    "https://www.googleapis.com/auth/photoslibrary.appendonly",
+    "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
+)
+
+/**
+ * Lets Nudge add photos to this Google account's Google Photos, in the app.
+ * true = granted, false = the user backed out, null = native sign-in unavailable (use the browser).
+ */
+suspend fun AppContainer.googlePhotosUploadAccess(accountId: String, email: String): Boolean? {
+    val native = googleNative ?: return null
+    val config = runCatching { repo.googleNativeConfig() }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; return null }
+    return when (val r = native.authorize(config.clientId, (config.scopes + PHOTOS_UPLOAD_SCOPES).distinct(), email)) {
+        GoogleNative.Result.Cancelled -> false
+        is GoogleNative.Result.Unavailable -> { Log.w("GoogleNative", "Photos upload access via browser: ${r.why}"); null }
+        is GoogleNative.Result.Code -> { repo.photoUploadGrant(accountId, r.code); true }
+    }
+}

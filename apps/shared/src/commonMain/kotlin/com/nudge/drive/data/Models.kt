@@ -211,3 +211,40 @@ fun JsonElement?.asLongOrZero(): Long = ((this as? JsonPrimitive)?.contentOrNull
 @Serializable data class EditLink(val url: String, val account: String? = null)
 @Serializable data class CreatedDocument(val file: FileItem, val url: String? = null)
 @Serializable data class OfficeSession(val url: String, val accessToken: String, val accessTokenTtl: Long, val fileName: String = "")
+
+// ---- Send to Google Photos ----
+
+/** A Google account as the "Send to Google Photos" screen sees it. */
+@Serializable
+data class PhotoAccount(
+    val id: String,
+    val email: String,
+    val displayName: String? = null,
+    val avatarUrl: String? = null,
+    /** The account already allows Nudge to add photos to its Google Photos. */
+    val uploadAccess: Boolean = false,
+    val usedBytes: String? = null,
+    val totalBytes: String? = null,
+    val availableBytes: String? = null,
+) {
+    val free: Long? get() = availableBytes?.toLongOrNull()
+    val total: Long? get() = totalBytes?.toLongOrNull()
+}
+
+@Serializable
+data class PhotoAlbum(
+    val id: String,
+    val name: String,
+    val accountId: String,
+    val email: String,
+    val productUrl: String? = null,
+    val itemCount: Int = 0,
+    val totalBytes: String = "0",
+    val createdAt: String = "",
+) { val bytes: Long get() = totalBytes.toLongOrNull() ?: 0L }
+
+@Serializable data class PhotoAlbumsResponse(val albums: List<PhotoAlbum> = emptyList(), val accounts: List<PhotoAccount> = emptyList())
+@Serializable data class PhotoAlbumResponse(val album: PhotoAlbum)
+@Serializable data class PhotoUploadPass(val accessToken: String, val expiresAt: String)
+@Serializable data class PhotoItemResult(val deviceKey: String? = null, val fileName: String = "", val ok: Boolean = false, val mediaItemId: String? = null, val error: String? = null)
+@Serializable data class PhotoItemsResponse(val results: List<PhotoItemResult> = emptyList())
