@@ -84,7 +84,14 @@ async function library<T>(account: ConnectedAccount, path: string, body: unknown
   const r = await fetch(LIBRARY + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const json = (await r.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string } }
   if (!r.ok) {
-    if (r.status === 403 || r.status === 401 || json.error?.status === 'PERMISSION_DENIED') throw accessNeeded(account.email)
+    const message = json.error?.message ?? ''
+    // Missing permission on this account → the app asks for it. Anything else (for example the Photos
+    // Library API not enabled in Google Cloud) is shown as Google said it, so the app doesn't keep asking.
+    if (r.status === 401 || /insufficient.*scope/i.test(message)) throw accessNeeded(account.email)
+    if (/has not been used|is disabled|SERVICE_DISABLED/i.test(message + JSON.stringify(json.error ?? {}))) {
+      console.error('Google Photos API is not enabled in the Google Cloud project:', message)
+      throw new AlbumError(503, 'PHOTOS_API_DISABLED', 'Google Photos uploads are not switched on for this server yet (Photos Library API in Google Cloud).')
+    }
     console.error('Google Photos API error:', path, r.status, json.error?.status, json.error?.message)
     throw new AlbumError(502, 'PHOTOS_API_ERROR', json.error?.message || 'Google Photos did not accept the request. Please try again.')
   }
