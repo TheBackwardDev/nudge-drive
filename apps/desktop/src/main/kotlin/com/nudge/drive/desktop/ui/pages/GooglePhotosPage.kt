@@ -284,7 +284,7 @@ fun GooglePhotosPage(app: AppState) {
                 Shimmer(Modifier.fillMaxWidth().height(160.dp), corner = 26.dp)
             }
             else -> Column(Modifier.padding(horizontal = 28.dp).padding(bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                AccountsCard(d.accounts, awaitingId = awaiting?.accountId) { askAccess(it, null) }
+                AccountsCard(d.accounts, awaitingId = awaiting?.accountId) { askAccess(it, then = null) }
                 if (d.albums.isEmpty()) EmptyState(
                     Lucide.Images, "No albums yet",
                     "Make an album, choose photos and videos (or a whole folder), and pick which Google account gets them. Once they're in Google Photos you can move them to the $binName to free up this computer.",
