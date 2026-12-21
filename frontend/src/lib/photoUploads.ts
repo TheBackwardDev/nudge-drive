@@ -373,6 +373,14 @@ export function retryFailed(albumId: string) {
 }
 
 /** Drops the album's list (finished, or the rest not wanted). Stops it first. */
+/** Keeps the upload's album name in step after a rename. */
+export function renameAlbum(albumId: string, name: string) {
+  const j = jobs.get(albumId)
+  if (!j) return
+  j.album.name = name
+  notify(true)
+}
+
 export function clearAlbum(albumId: string) {
   const j = jobs.get(albumId)
   if (!j) return

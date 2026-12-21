@@ -152,10 +152,11 @@ suspend fun AppContainer.googlePhotosAccess(accountId: String, email: String): B
     }
 }
 
-/** "Add to my Google Photos" + "see what Nudge added" (Send to Google Photos). */
+/** "Add to my Google Photos" + "see / rename what Nudge added" (Send to Google Photos). */
 val PHOTOS_UPLOAD_SCOPES = listOf(
     "https://www.googleapis.com/auth/photoslibrary.appendonly",
     "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
+    "https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata",
 )
 
 /**

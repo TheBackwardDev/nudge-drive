@@ -87,6 +87,7 @@ class Repository(private val api: ApiClient, val webBase: String) {
     suspend fun photoUploadPass(albumId: String) = api.post<PhotoUploadPass>("/photo-albums/$albumId/upload-pass")
     suspend fun addPhotoItems(albumId: String, items: List<kotlinx.serialization.json.JsonObject>) =
         api.post<PhotoItemsResponse>("/photo-albums/$albumId/items", jsonOf("items" to items)).results
+    suspend fun renamePhotoAlbum(albumId: String, name: String) = api.patch<PhotoAlbumResponse>("/photo-albums/$albumId", jsonOf("name" to name)).album
     suspend fun forgetPhotoAlbum(albumId: String) = api.delete<StatusResponse>("/photo-albums/$albumId")
     suspend fun freeUpPhotosGrant(id: String, code: String) = api.post<StatusResponse>("/storage/free-up/$id/photos/grant", jsonOf("code" to code))
     suspend fun freeUpPhotosSession(id: String) = api.post<PhotosSessionResponse>("/storage/free-up/$id/photos/session").session

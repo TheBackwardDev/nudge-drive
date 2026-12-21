@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Circle, CircleCheck, CircleDot, CloudUpload, EllipsisVertical, ExternalLink, FolderOpen, ImagePlus, Images, Lock, Pause, Play,
+  Circle, CircleCheck, CircleDot, CloudUpload, EllipsisVertical, ExternalLink, FolderOpen, ImagePlus, Images, Lock, Pause, Pencil, Play,
   RefreshCw, RotateCcw, Trash2, TriangleAlert, Video, X,
 } from 'lucide-react'
 import { DriveGlyph } from '@/components/brand/Brand'
@@ -16,7 +16,7 @@ import { api, ApiError, errorMessage } from '@/lib/api'
 import { grantInPopup, type GrantResult } from '@/lib/connectGoogle'
 import { formatBytes, plural, shortDate, toNumber } from '@/lib/format'
 import { useLoad } from '@/lib/hooks'
-import { addToAlbum, clearAlbum, isPhotoOrVideo, mediaType, pauseAlbum, resumeAlbum, retryFailed, usePhotoJobs, type PhotoJob } from '@/lib/photoUploads'
+import { addToAlbum, clearAlbum, renameAlbum, isPhotoOrVideo, mediaType, pauseAlbum, resumeAlbum, retryFailed, usePhotoJobs, type PhotoJob } from '@/lib/photoUploads'
 import type { PhotoAccount, PhotoAlbum } from '@/lib/types'
 
 /**
@@ -36,6 +36,7 @@ export default function GooglePhotosPage() {
   const jobs = usePhotoJobs()
   const [picker, setPicker] = useState<{ album: PhotoAlbum | null } | null>(null)
   const [removing, setRemoving] = useState<PhotoAlbum | null>(null)
+  const [renaming, setRenaming] = useState<PhotoAlbum | null>(null)
   const [granting, setGranting] = useState<string | null>(null)
   const menu = useMenu()
   const [menuFor, setMenuFor] = useState<PhotoAlbum | null>(null)
@@ -188,6 +189,7 @@ export default function GooglePhotosPage() {
         onClose={menu.close}
         title={menuFor?.name ?? 'Album'}
         items={menuFor ? [
+          { label: 'Rename', icon: Pencil, onSelect: () => setRenaming(menuFor) },
           { label: 'Add more photos', icon: ImagePlus, onSelect: () => setPicker({ album: menuFor }) },
           !!menuFor.productUrl && { label: 'Open in Google Photos', icon: ExternalLink, onSelect: () => window.open(menuFor.productUrl ?? '', '_blank', 'noopener') },
           'divider',
@@ -202,6 +204,19 @@ export default function GooglePhotosPage() {
           onClose={() => setPicker(null)}
           onAccounts={(list) => setData((d) => (d ? { ...d, accounts: list } : d))}
           onCreated={(album) => setData((d) => (d ? { ...d, albums: [album, ...d.albums.filter((x) => x.id !== album.id)] } : d))}
+        />
+      )}
+
+      {renaming && (
+        <RenameAlbumDialog
+          album={renaming}
+          account={accounts.find((a) => a.id === renaming.accountId)}
+          onClose={() => setRenaming(null)}
+          onAccounts={(list) => setData((d) => (d ? { ...d, accounts: list } : d))}
+          onRenamed={(album) => {
+            renameAlbum(album.id, album.name)
+            setData((d) => (d ? { ...d, albums: d.albums.map((x) => (x.id === album.id ? album : x)) } : d))
+          }}
         />
       )}
 
@@ -234,6 +249,89 @@ function reportGrant(result: GrantResult, account: PhotoAccount | undefined, toa
   if (result === 'failed') return toast.error('Google did not give the permission. Please try again.')
   if (account?.uploadAccess) toast.show(`Nudge can now add photos to ${account.email}`, { tone: 'success' })
   else toast.error('Google Photos was not allowed. Try again and tick the Google Photos box when Google asks.')
+}
+
+/** Renames the album in Google Photos too. Accounts allowed before renaming existed are asked once more. */
+function RenameAlbumDialog({ album, account, onClose, onAccounts, onRenamed }: {
+  album: PhotoAlbum
+  account: PhotoAccount | undefined
+  onClose: () => void
+  onAccounts: (accounts: PhotoAccount[]) => void
+  onRenamed: (album: PhotoAlbum) => void
+}) {
+  const toast = useToast()
+  const [name, setName] = useState(album.name)
+  const [busy, setBusy] = useState(false)
+  const [needAccess, setNeedAccess] = useState(false)
+  const askFirst = needAccess || (!!account && !account.editAccess)
+
+  async function save() {
+    const next = name.trim()
+    if (!next) return
+    if (next === album.name) return onClose()
+    setBusy(true)
+    try {
+      // Google's permission first (pop-up opened during this click).
+      if (askFirst && account) {
+        const result = await grantInPopup(() => api.accounts.googlePhotosUploadConnectUrl(account.email))
+        const fresh = await api.photoAlbums.list(false)
+        onAccounts(fresh.accounts)
+        const now = fresh.accounts.find((x) => x.id === account.id)
+        if (!now?.editAccess) {
+          if (result === 'blocked') toast.error('Your browser blocked the Google window. Allow pop-ups for this site and try again.')
+          else if (result !== 'closed') toast.error('Google did not allow renaming. Try again and tick every Google Photos box when Google asks.')
+          return
+        }
+        setNeedAccess(false)
+      }
+      try {
+        const { album: renamed } = await api.photoAlbums.rename(album.id, next)
+        onRenamed(renamed)
+        toast.show(`Renamed to "${renamed.name}"`, { tone: 'success' })
+        onClose()
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'PHOTOS_UPLOAD_ACCESS_NEEDED') return setNeedAccess(true)
+        throw e
+      }
+    } catch (e) {
+      toast.error(errorMessage(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={busy ? () => undefined : onClose}
+      title="Rename album"
+      description="The new name shows in Google Photos too."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button icon={askFirst ? Lock : Pencil} onClick={() => void save()} loading={busy} disabled={!name.trim()}>
+            {askFirst ? 'Allow in Google and rename' : 'Rename'}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid grid-cols-1 gap-4">
+        <TextField
+          label="Album name"
+          value={name}
+          maxLength={200}
+          autoFocus
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter' && !askFirst) void save() }}
+        />
+        {askFirst && (
+          <Notice tone="warn" icon={Lock} title="Google needs your OK once more">
+            To rename albums, Google has to allow it for {account?.email ?? 'this account'}. Press the button and tick every Google Photos box when Google asks.
+          </Notice>
+        )}
+      </div>
+    </Dialog>
+  )
 }
 
 function AlbumHead({ name, sub, action }: { name: string; sub: string; action?: ReactNode }) {

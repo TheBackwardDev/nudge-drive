@@ -167,6 +167,8 @@ class DesktopPhotoUploads(private val repo: Repository, private val inbox: Inbox
     }
 
     /** Forget this computer's list for the album (the album stays in Google Photos). */
+    fun rename(albumId: String, name: String) = updateAlbum(albumId) { it.copy(name = name) }
+
     fun forget(albumId: String) { update { l -> l.filterNot { it.albumId == albumId } } }
 
     /** Starts the upload loop if it isn't running; wakes it if it's waiting to retry. */

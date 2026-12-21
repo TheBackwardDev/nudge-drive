@@ -223,6 +223,8 @@ data class PhotoAccount(
     val avatarUrl: String? = null,
     /** The account already allows Nudge to add photos to its Google Photos. */
     val uploadAccess: Boolean = false,
+    /** The account also allows Nudge to rename the albums it made. */
+    val editAccess: Boolean = false,
     val usedBytes: String? = null,
     val totalBytes: String? = null,
     val availableBytes: String? = null,

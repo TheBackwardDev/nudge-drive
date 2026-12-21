@@ -49,6 +49,7 @@ import com.composables.icons.lucide.FolderPlus
 import com.composables.icons.lucide.Images
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.PencilLine
 import com.composables.icons.lucide.Monitor
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
@@ -77,6 +78,7 @@ import com.nudge.drive.desktop.ui.pickFiles
 import com.nudge.drive.desktop.ui.pickFolder
 import com.nudge.drive.desktop.ui.rememberContextMenu
 import com.nudge.drive.ui.components.ConfirmDialog
+import com.nudge.drive.ui.components.TextInputDialog
 import com.nudge.drive.ui.components.EmptyState
 import com.nudge.drive.ui.components.GlassCard
 import com.nudge.drive.ui.components.PillField
@@ -105,7 +107,8 @@ private inline fun <T> attempt(block: () -> T): Result<T> =
 private val binName get() = if (Platform.isWindows) "Recycle Bin" else "Trash"
 
 /** Google asks for "add to Google Photos" in the browser; [then] carries on once it's allowed. */
-private data class AwaitingGrant(val accountId: String, val email: String, val then: (() -> Unit)?)
+/** [rename] = also wait for the "rename albums Nudge made" permission. */
+private data class AwaitingGrant(val accountId: String, val email: String, val then: (() -> Unit)?, val rename: Boolean = false)
 
 /** Photos & videos picked on this computer: only those Google Photos takes. */
 private fun mediaOnly(files: List<File>): Pair<List<File>, Int> {
@@ -129,6 +132,7 @@ fun GooglePhotosPage(app: AppState) {
     var starting by remember { mutableStateOf(false) }
     var awaiting by remember { mutableStateOf<AwaitingGrant?>(null) }
     var confirmForget by remember { mutableStateOf<PhotoAlbum?>(null) }
+    var renaming by remember { mutableStateOf<PhotoAlbum?>(null) }
     var confirmTrash by remember { mutableStateOf<Pair<PhotoAlbum, List<PcPhotoItem>>?>(null) }
 
     suspend fun load(fresh: Boolean) {
@@ -144,9 +148,9 @@ fun GooglePhotosPage(app: AppState) {
     LaunchedEffect(allDone) { if (allDone > 0) { delay(1500); load(fresh = false) } }
 
     /** Opens Google's "allow adding to Google Photos" page in the browser and waits for it. */
-    fun askAccess(account: PhotoAccount, then: (() -> Unit)?) = scope.launch {
+    fun askAccess(account: PhotoAccount, rename: Boolean = false, then: (() -> Unit)?) = scope.launch {
         attempt { app.repo.photoUploadConnectUrl(account.email) }
-            .onSuccess { Platform.openInBrowser(it); awaiting = AwaitingGrant(account.id, account.email, then) }
+            .onSuccess { Platform.openInBrowser(it); awaiting = AwaitingGrant(account.id, account.email, then, rename) }
             .onFailure { app.fail(it, "Couldn't open Google") }
     }
 
@@ -156,7 +160,7 @@ fun GooglePhotosPage(app: AppState) {
         repeat(100) {
             delay(3000)
             val now = attempt { app.repo.photoAlbums(false) }.getOrNull() ?: return@repeat
-            if (now.accounts.any { it.id == w.accountId && it.uploadAccess }) {
+            if (now.accounts.any { it.id == w.accountId && it.uploadAccess && (!w.rename || it.editAccess) }) {
                 data = now
                 awaiting = null
                 app.bringToFront()
@@ -170,6 +174,29 @@ fun GooglePhotosPage(app: AppState) {
     // Back in the window early: check straight away instead of waiting for the next poll.
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) { if (focused && awaiting != null) load(fresh = false) }
+
+    /** Renames it in Google Photos too. Older permissions can't rename, so Google is asked once more. */
+    fun rename(album: PhotoAlbum, name: String, afterGrant: Boolean = false) {
+        if (name.isBlank() || name == album.name) return
+        scope.launch {
+            try {
+                app.repo.renamePhotoAlbum(album.id, name)
+                app.photoUploads.rename(album.id, name)
+                app.toast("Renamed to “$name”")
+                load(fresh = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                val account = data?.accounts?.firstOrNull { it.id == album.accountId }
+                if (e.code == "PHOTOS_UPLOAD_ACCESS_NEEDED" && !afterGrant && account != null) {
+                    app.toast("Allow Google Photos again in your browser so Nudge can rename the album")
+                    askAccess(account, rename = true) { rename(album, name, afterGrant = true) }
+                } else app.toast(e.msg())
+            } catch (e: Exception) {
+                app.toast(e.msg())
+            }
+        }
+    }
 
     fun startUpload(account: PhotoAccount, name: String, files: List<File>, afterGrant: Boolean = false) {
         if (starting) return
@@ -271,6 +298,7 @@ fun GooglePhotosPage(app: AppState) {
                         onFreeUp = { freeUp(a) },
                         menu = {
                             buildList {
+                                add(MenuEntry("Rename…", Lucide.PencilLine) { renaming = a })
                                 add(MenuEntry("Add photos & videos…", Lucide.FilePlus) { addMore(a, folder = false) })
                                 add(MenuEntry("Add a folder…", Lucide.FolderPlus) { addMore(a, folder = true) })
                                 if (a.productUrl != null) add(MenuEntry("Open in Google Photos", Lucide.ExternalLink) { Platform.openInBrowser(a.productUrl!!) })
@@ -289,6 +317,9 @@ fun GooglePhotosPage(app: AppState) {
         onDismiss = { if (!starting) setupOpen = false },
         onStart = { account, name, files -> startUpload(account, name, files) },
     )
+    renaming?.let { a ->
+        TextInputDialog("Rename album", initial = a.name, onDismiss = { renaming = null }) { renaming = null; rename(a, it.trim().take(200)) }
+    }
     confirmForget?.let { a ->
         ConfirmDialog(
             "Remove “${a.name}” from Nudge?",

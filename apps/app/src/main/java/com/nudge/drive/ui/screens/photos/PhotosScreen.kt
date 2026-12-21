@@ -77,6 +77,7 @@ import com.composables.icons.lucide.ImagePlus
 import com.composables.icons.lucide.Images
 import com.composables.icons.lucide.Lock
 import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.PencilLine
 import com.composables.icons.lucide.Pause
 import com.composables.icons.lucide.Play
 import com.composables.icons.lucide.Plus
@@ -97,6 +98,7 @@ import com.nudge.drive.data.PhotoQueueAlbum
 import com.nudge.drive.data.PhotoUploadProgress
 import com.nudge.drive.data.googlePhotosUploadAccess
 import com.nudge.drive.ui.components.ConfirmDialog
+import com.nudge.drive.ui.components.TextInputDialog
 import com.nudge.drive.ui.components.GlassIconButton
 import com.nudge.drive.ui.components.NudgeSheet
 import com.nudge.drive.ui.components.PillField
@@ -138,6 +140,7 @@ fun PhotosScreen(c: AppContainer, nav: NavController) {
     var starting by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf<PhotoAlbum?>(null) }
     var confirmForget by remember { mutableStateOf<PhotoAlbum?>(null) }
+    var renaming by remember { mutableStateOf<PhotoAlbum?>(null) }
     var confirmOldDelete by remember { mutableStateOf<Pair<PhotoAlbum, List<com.nudge.drive.data.PhotoQueueItem>>?>(null) }
     var pendingDelete by remember { mutableStateOf<Pair<String, List<com.nudge.drive.data.PhotoQueueItem>>?>(null) }
 
@@ -182,6 +185,27 @@ fun PhotosScreen(c: AppContainer, nav: NavController) {
                 c.toast("Allow Google Photos for ${account.email}, then come back and tap Upload again.")
                 false
             }
+        }
+    }
+
+    /** Renames it in Google Photos too. Older permissions can't rename, so Google is asked once more. */
+    fun rename(album: PhotoAlbum, name: String) = scope.launch {
+        if (name.isBlank() || name == album.name) return@launch
+        try {
+            try {
+                c.repo.renamePhotoAlbum(album.id, name)
+            } catch (e: ApiException) {
+                val account = data?.accounts?.firstOrNull { it.id == album.accountId }
+                if (e.code != "PHOTOS_UPLOAD_ACCESS_NEEDED" || account == null || !ensureAccess(account, force = true)) throw e
+                c.repo.renamePhotoAlbum(album.id, name)
+            }
+            c.photoUploads.rename(album.id, name)
+            c.toast("Renamed to “$name”")
+            load(fresh = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            c.toast(e.msg())
         }
     }
 
@@ -288,6 +312,7 @@ fun PhotosScreen(c: AppContainer, nav: NavController) {
             Text(a.name, style = MaterialTheme.typography.titleLarge, color = Nd.Ink)
             Text(a.email, style = MaterialTheme.typography.bodySmall, color = Nd.Muted, modifier = Modifier.padding(bottom = 12.dp))
             SheetAction(Lucide.ImagePlus, "Add more photos & videos") { options = null; picker = PickFor.Existing(a) }
+            SheetAction(Lucide.PencilLine, "Rename", sub = "Also renames it in Google Photos") { options = null; renaming = a }
             if (a.productUrl != null) SheetAction(Lucide.ExternalLink, "Open in Google Photos") {
                 options = null
                 runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.productUrl))) }.onFailure { c.toast("Couldn't open Google Photos.") }
@@ -295,6 +320,9 @@ fun PhotosScreen(c: AppContainer, nav: NavController) {
             SheetAction(Lucide.Smartphone, "Free up space on this phone", sub = "Delete the uploaded files from this phone") { options = null; freeUp(a) }
             SheetAction(Lucide.Trash2, "Remove from Nudge", tint = Nd.Danger, sub = "The album and photos stay in Google Photos") { options = null; confirmForget = a }
         }
+    }
+    renaming?.let { a ->
+        TextInputDialog("Rename album", initial = a.name, onDismiss = { renaming = null }) { renaming = null; rename(a, it.trim().take(200)) }
     }
     confirmForget?.let { a ->
         ConfirmDialog(

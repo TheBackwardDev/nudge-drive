@@ -232,6 +232,8 @@ export const api = {
     /** Short-lived Google token that may only add to Google Photos; the browser uploads with it. */
     uploadPass: (id: string) => post<{ accessToken: string; expiresAt: string }>(`/photo-albums/${enc(id)}/upload-pass`),
     addItems: (id: string, items: PhotoItemInput[]) => post<{ results: PhotoItemResult[] }>(`/photo-albums/${enc(id)}/items`, { items }),
+    /** Renames it in Google Photos too (needs the "edit albums Nudge made" permission). */
+    rename: (id: string, name: string) => patch<{ album: PhotoAlbum }>(`/photo-albums/${enc(id)}`, { name }),
     /** Forgets the album in Nudge only; it stays in Google Photos. */
     remove: (id: string) => del<{ status: string }>(`/photo-albums/${enc(id)}`),
   },

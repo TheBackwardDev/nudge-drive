@@ -190,6 +190,8 @@ export type PhotoAccount = {
   displayName: string | null
   avatarUrl: string | null
   uploadAccess: boolean
+  /** It also allows renaming the albums Nudge made. */
+  editAccess?: boolean
   usedBytes: string | null
   totalBytes: string | null
   availableBytes: string | null

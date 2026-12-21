@@ -145,6 +145,8 @@ class PhotoUploads(private val context: Context, private val repo: Repository, p
         start()
     }
 
+    fun rename(albumId: String, name: String) = updateAlbum(albumId) { it.copy(name = name) }
+
     /** Forget the phone-side list of this album (the album stays in Google Photos). */
     fun forget(albumId: String) = update { l -> l.filterNot { it.albumId == albumId } }
 

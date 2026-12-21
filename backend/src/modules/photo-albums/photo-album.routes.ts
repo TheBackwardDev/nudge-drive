@@ -20,7 +20,9 @@ import { getAuthedGoogleClient, syncGoogleQuota } from '../google/google.service
 
 export const PHOTOS_APPEND_SCOPE = 'https://www.googleapis.com/auth/photoslibrary.appendonly'
 export const PHOTOS_APP_READ_SCOPE = 'https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata'
-export const PHOTOS_UPLOAD_SCOPES = [PHOTOS_APPEND_SCOPE, PHOTOS_APP_READ_SCOPE]
+/** Lets Nudge rename the albums it made (Google allows nothing more than that). */
+export const PHOTOS_APP_EDIT_SCOPE = 'https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata'
+export const PHOTOS_UPLOAD_SCOPES = [PHOTOS_APPEND_SCOPE, PHOTOS_APP_READ_SCOPE, PHOTOS_APP_EDIT_SCOPE]
 const LIBRARY = 'https://photoslibrary.googleapis.com/v1'
 
 class AlbumError extends Error {
@@ -37,7 +39,9 @@ function fail(res: Response, next: NextFunction, error: unknown) {
   return next(error)
 }
 
-const hasUploadAccess = (account: ConnectedAccount) => ((account.scopes as string[] | null) ?? []).includes(PHOTOS_APPEND_SCOPE)
+const granted = (account: ConnectedAccount) => (account.scopes as string[] | null) ?? []
+const hasUploadAccess = (account: ConnectedAccount) => granted(account).includes(PHOTOS_APPEND_SCOPE)
+const hasEditAccess = (account: ConnectedAccount) => granted(account).includes(PHOTOS_APP_EDIT_SCOPE)
 
 async function googleAccount(req: AuthRequest, accountId: string) {
   return prisma.connectedAccount.findFirstOrThrow({ where: { id: accountId, userId: req.user!.id, provider: 'google_drive', status: 'connected' } })
@@ -79,9 +83,9 @@ async function uploadPass(account: ConnectedAccount) {
   return fullToken(account)
 }
 
-async function library<T>(account: ConnectedAccount, path: string, body: unknown): Promise<T> {
+async function library<T>(account: ConnectedAccount, path: string, body: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
   const { token } = await fullToken(account)
-  const r = await fetch(LIBRARY + path, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const r = await fetch(LIBRARY + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const json = (await r.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string } }
   if (!r.ok) {
     const message = json.error?.message ?? ''
@@ -121,7 +125,7 @@ photoAlbumRouter.get('/', async (req: AuthRequest, res, next) => {
       accounts: accounts.map((a) => {
         const q = byId.get(a.id)
         return {
-          id: a.id, email: a.email, displayName: a.displayName, avatarUrl: a.avatarUrl, uploadAccess: hasUploadAccess(a),
+          id: a.id, email: a.email, displayName: a.displayName, avatarUrl: a.avatarUrl, uploadAccess: hasUploadAccess(a), editAccess: hasEditAccess(a),
           usedBytes: q?.usedBytes?.toString() ?? null, totalBytes: q?.totalBytes?.toString() ?? null, availableBytes: q?.availableBytes?.toString() ?? null,
         }
       }),
@@ -253,6 +257,28 @@ photoAlbumRouter.post('/:id/items', async (req: AuthRequest, res, next) => {
       syncGoogleQuota(album.connectedAccountId).catch(() => undefined)
     }
     return res.json({ results: out })
+  } catch (error) {
+    return fail(res, next, error)
+  }
+})
+
+/** Renames the album in Google Photos and in Nudge. Needs the "edit albums Nudge made" permission. */
+photoAlbumRouter.patch('/:id', async (req: AuthRequest, res, next) => {
+  try {
+    const { name } = z.object({ name: z.string().trim().min(1).max(500) }).parse(req.body)
+    const album = await ownAlbum(req)
+    const account = album.connectedAccount
+    if (account.status !== 'connected') throw new AlbumError(409, 'ACCOUNT_DISCONNECTED', `${account.email} is disconnected. Connect it again first.`)
+    if (!hasEditAccess(account)) {
+      throw new AlbumError(403, 'PHOTOS_UPLOAD_ACCESS_NEEDED', `Nudge needs permission to rename its albums in the Google Photos of ${account.email}.`)
+    }
+    await library(account, `/albums/${encodeURIComponent(album.googleAlbumId)}?updateMask=title`, { title: name }, 'PATCH')
+    const updated = await prisma.photoAlbum.update({
+      where: { id: album.id },
+      data: { name: name.slice(0, 191) },
+      include: { connectedAccount: { select: { id: true, email: true } } },
+    })
+    return res.json({ album: albumJson(updated) })
   } catch (error) {
     return fail(res, next, error)
   }
