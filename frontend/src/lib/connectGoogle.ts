@@ -80,3 +80,50 @@ export function useConnectGoogle(onResult: (ok: boolean, error?: string) => void
 
   return { connect, busy }
 }
+
+export type GrantResult = 'ok' | 'failed' | 'closed' | 'blocked'
+
+/**
+ * Asks Google for one more permission on an already connected account, in a pop-up. Call it straight from
+ * the click (before any await) so the browser allows the pop-up. Google sends the pop-up back to
+ * /google-connected, which posts GOOGLE_CONNECTED here and closes itself.
+ */
+export async function grantInPopup(getUrl: () => Promise<{ url: string }>): Promise<GrantResult> {
+  const win = window.open('', 'nudge-google-grant', 'width=520,height=720')
+  if (!win) return 'blocked'
+  try {
+    win.document.title = 'Google · Nudge Drive'
+    win.document.body.style.cssText = 'margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center;font:15px system-ui,sans-serif;color:#4e4670;background:#f7f4ff'
+    win.document.body.textContent = 'Opening Google…'
+  } catch {
+    /* not ours to write to */
+  }
+  try {
+    const { url } = await getUrl()
+    if (win.closed) return 'closed'
+    win.location.href = url
+  } catch (e) {
+    win.close()
+    throw e
+  }
+  return new Promise<GrantResult>((resolve) => {
+    let grace = 0
+    const onMessage = (e: MessageEvent) => {
+      if (e.origin !== window.location.origin || e.data?.type !== 'GOOGLE_CONNECTED') return
+      finish(e.data.status === 'success' ? 'ok' : 'failed')
+    }
+    // The "connected" page posts and then closes itself, so give its message a moment before calling it closed.
+    const timer = window.setInterval(() => {
+      if (!win.closed) return
+      window.clearInterval(timer)
+      grace = window.setTimeout(() => finish('closed'), 600)
+    }, 800)
+    function finish(result: GrantResult) {
+      window.removeEventListener('message', onMessage)
+      window.clearInterval(timer)
+      window.clearTimeout(grace)
+      resolve(result)
+    }
+    window.addEventListener('message', onMessage)
+  })
+}

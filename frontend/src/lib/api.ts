@@ -1,7 +1,7 @@
 import { clearSession, getAccessToken, getRefreshToken, setAccessToken } from '@/lib/session'
 import type {
   ApiKey, AuditLog, AuthResponse, ConnectedAccount, FileFilters, FileItem, Folder, FreeUpJob, FreeUpPlan, ImportStatus, Invite, OfficeSession,
-  PhotosSession, RoutingMode, RoutingPolicy, SharedLink, SheetData, StorageBreakdown, StorageSummary, User,
+  PhotoAccount, PhotoAlbum, PhotoItemInput, PhotoItemResult, PhotosSession, RoutingMode, RoutingPolicy, SharedLink, SheetData, StorageBreakdown, StorageSummary, User,
 } from '@/lib/types'
 
 /** The backend lives under /api on the same origin (Caddy routes it). */
@@ -202,6 +202,8 @@ export const api = {
     googleConnectUrl: () => get<{ url: string }>('/connected-accounts/google/connect-url'),
     /** Consent that adds "read the Google Photos I pick" to that Google account (Free up space). */
     googlePhotosConnectUrl: (email: string) => get<{ url: string }>(`/connected-accounts/google/connect-url${query({ photos: '1', hint: email })}`),
+    /** Consent that adds "add to my Google Photos" to that Google account (Send to Google Photos). */
+    googlePhotosUploadConnectUrl: (email: string) => get<{ url: string }>(`/connected-accounts/google/connect-url${query({ photos: 'upload', hint: email })}`),
     connectS3: (body: { name: string; bucket: string; region: string; endpoint?: string; accessKeyId: string; secretAccessKey: string; forcePathStyle: boolean; quotaBytes: string | null }) =>
       post<{ account: ConnectedAccount }>('/connected-accounts/s3', body),
     syncQuota: (id: string) => post<unknown>(`/connected-accounts/${enc(id)}/sync-quota`),
@@ -222,6 +224,16 @@ export const api = {
     photosSessionStatus: (id: string, sessionId: string) => get<{ session: PhotosSession }>(`/storage/free-up/${enc(id)}/photos/session/${enc(sessionId)}`),
     photosStart: (id: string, sessionId: string, destinationId: string | null) =>
       post<{ job: FreeUpJob | null }>(`/storage/free-up/${enc(id)}/photos/start`, { sessionId, destinationId }),
+  },
+  /** Send to Google Photos: albums in the user's Google Photos, filled straight from the browser. */
+  photoAlbums: {
+    list: (fresh = false) => get<{ albums: PhotoAlbum[]; accounts: PhotoAccount[] }>(`/photo-albums${fresh ? '?fresh=1' : ''}`),
+    create: (accountId: string, name: string) => post<{ album: PhotoAlbum }>('/photo-albums', { accountId, name }),
+    /** Short-lived Google token that may only add to Google Photos; the browser uploads with it. */
+    uploadPass: (id: string) => post<{ accessToken: string; expiresAt: string }>(`/photo-albums/${enc(id)}/upload-pass`),
+    addItems: (id: string, items: PhotoItemInput[]) => post<{ results: PhotoItemResult[] }>(`/photo-albums/${enc(id)}/items`, { items }),
+    /** Forgets the album in Nudge only; it stays in Google Photos. */
+    remove: (id: string) => del<{ status: string }>(`/photo-albums/${enc(id)}`),
   },
   invites: {
     list: () => get<{ sent: Invite[]; received: Invite[] }>('/invites'),

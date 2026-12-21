@@ -24,6 +24,7 @@ const FoldersPage = lazy(() => import('@/pages/FoldersPage'))
 const SharedPage = lazy(() => import('@/pages/SharedPage'))
 const DrivesPage = lazy(() => import('@/pages/DrivesPage'))
 const FreeUpPage = lazy(() => import('@/pages/FreeUpPage'))
+const GooglePhotosPage = lazy(() => import('@/pages/GooglePhotosPage'))
 const ActivityPage = lazy(() => import('@/pages/ActivityPage'))
 const TrashPage = lazy(() => import('@/pages/TrashPage'))
 const ApiKeysPage = lazy(() => import('@/pages/ApiKeysPage'))
@@ -112,6 +113,7 @@ export default function App() {
             <Route path="shared" element={<SharedPage />} />
             <Route path="drives" element={<DrivesPage />} />
             <Route path="drives/:accountId/free-up" element={<FreeUpPage />} />
+            <Route path="drives/google-photos" element={<GooglePhotosPage />} />
             <Route path="activity" element={<ActivityPage />} />
             <Route path="trash" element={<TrashPage />} />
             <Route path="api-keys" element={<ApiKeysPage />} />

@@ -67,6 +67,8 @@ sealed interface Page {
     data class Search(val query: String) : Page
     /** Free up space on a full Google account. */
     data class FreeUp(val accountId: String) : Page
+    /** Send photos & videos from this computer into Google Photos albums. */
+    data object GooglePhotos : Page
 }
 
 data class Crumb(val id: String, val name: String)
@@ -87,6 +89,7 @@ class AppState {
     val transfers = DesktopTransfers(api, repo, settings, scope)
     val backup = FolderBackup(repo, transfers, settings, scope)
     val inbox = Inbox()
+    val photoUploads = com.nudge.drive.desktop.data.DesktopPhotoUploads(repo, inbox, scope)
     val nearby = com.nudge.drive.desktop.data.DesktopNearby(scope, settings) { session.user.value?.name }
 
     // ---- navigation
@@ -209,6 +212,8 @@ class AppState {
             session.user.map { it?.id }.distinctUntilChanged().collect { id ->
                 if (!atLaunch) withContext(Dispatchers.Main) { resetNavigation() }
                 backup.switchUser(id, adoptUnowned = atLaunch)
+                // Each user's own Google Photos queue; carries on where it stopped.
+                photoUploads.switchUser(id)
                 if (id != null) backup.start()
                 atLaunch = false
             }
@@ -270,6 +275,7 @@ class AppState {
 
     suspend fun logout() {
         backup.stop()
+        photoUploads.switchUser(null)
         repo.logout()
         resetNavigation()
         File(Platform.cacheDir, "files").deleteRecursively()

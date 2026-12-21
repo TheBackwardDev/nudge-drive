@@ -19,6 +19,7 @@ sealed interface NoticeRoute {
     @Serializable data object Nearby : NoticeRoute
     @Serializable data object Shared : NoticeRoute
     @Serializable data class ShowLocal(val path: String) : NoticeRoute
+    @Serializable data object GooglePhotos : NoticeRoute
 }
 
 /** What a notification is about (picks its icon). */

@@ -154,6 +154,7 @@ fun AppState.route(r: NoticeRoute?) {
         NoticeRoute.Drives -> go(Page.Drives)
         NoticeRoute.Nearby -> go(Page.Nearby)
         NoticeRoute.Shared -> go(Page.Shared)
+        NoticeRoute.GooglePhotos -> go(Page.GooglePhotos)
         is NoticeRoute.ShowLocal -> Platform.reveal(File(r.path))
         null -> {}
     }

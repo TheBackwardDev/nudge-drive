@@ -238,6 +238,7 @@ fun DrivesPage(app: AppState) {
                         onFreeUp = { app.go(com.nudge.drive.desktop.Page.FreeUp(a.id)) },
                         onDisconnect = { disconnect = a })
                 }
+                if (s.data.any { it.isGoogle }) SendToGooglePhotosCard(app)
                 policy?.let { p ->
                     if (s.data.size > 1) UploadRules(s.data, p) { mode, order ->
                         val before = policy

@@ -180,3 +180,33 @@ export type FreeUpPlan = {
 }
 
 export type PhotosSession = { id: string; pickerUri: string | null; mediaItemsSet: boolean; pollIntervalMs: number }
+
+/* ---------- Send to Google Photos (albums uploaded straight from this device into Google Photos) ---------- */
+
+/** A Google account that can take uploads. `uploadAccess` = it allowed "add to my Google Photos". Bytes null = unknown. */
+export type PhotoAccount = {
+  id: string
+  email: string
+  displayName: string | null
+  avatarUrl: string | null
+  uploadAccess: boolean
+  usedBytes: string | null
+  totalBytes: string | null
+  availableBytes: string | null
+}
+
+export type PhotoAlbum = {
+  id: string
+  name: string
+  accountId: string
+  email: string
+  productUrl: string | null
+  itemCount: number
+  totalBytes: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** One uploaded file handed to the server to put in the album (mediaItems:batchCreate). */
+export type PhotoItemInput = { uploadToken: string; fileName: string; sizeBytes: string; mimeType: string | null; takenAt: string | null; deviceKey: string }
+export type PhotoItemResult = { deviceKey: string | null; fileName: string; ok: boolean; mediaItemId: string | null; error: string | null }

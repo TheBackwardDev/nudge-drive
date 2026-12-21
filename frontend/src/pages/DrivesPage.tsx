@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, CloudDownload, Database, EllipsisVertical, HardDrive, Plus, RefreshCw, Sparkles, TriangleAlert, Unplug } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronRight, CloudDownload, Database, EllipsisVertical, HardDrive, Images, Plus, RefreshCw, Sparkles, TriangleAlert, Unplug } from 'lucide-react'
 import { DriveGlyph } from '@/components/brand/Brand'
 import { Button, IconButton } from '@/components/ui/Button'
 import { ConfirmDialog, Dialog } from '@/components/ui/Dialog'
@@ -231,6 +231,18 @@ export default function DrivesPage() {
           <Plus size={20} className="text-link" aria-hidden />
         </button>
       </div>
+
+      {/* Send to Google Photos (needs a Google account) */}
+      {accounts.some((a) => a.provider === 'google_drive') && (
+        <Link to="/drives/google-photos" className="glass press lift flex items-center gap-4 rounded-[24px] p-4 text-left shadow-soft">
+          <span className="soft-tile flex h-12 w-12 shrink-0 items-center justify-center rounded-[16px]" style={{ '--k': '#1e9e57' } as CSSProperties}><Images size={22} aria-hidden /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-ink">Send to Google Photos</span>
+            <span className="block text-[13px] text-muted">Make albums from photos and videos on this computer, in the Google account you choose</span>
+          </span>
+          <ChevronRight size={20} className="text-link" aria-hidden />
+        </Link>
+      )}
 
       {/* Accounts */}
       <section aria-labelledby="accounts-h" className="grid grid-cols-1 gap-3">

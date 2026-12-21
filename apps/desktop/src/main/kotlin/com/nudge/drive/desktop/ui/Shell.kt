@@ -160,6 +160,7 @@ fun Shell(app: AppState) {
                         Page.Inbox -> InboxPage(app)
                         Page.Settings -> SettingsPage(app)
                         is Page.FreeUp -> com.nudge.drive.desktop.ui.pages.FreeUpPage(app, p.accountId)
+                        Page.GooglePhotos -> com.nudge.drive.desktop.ui.pages.GooglePhotosPage(app)
                     }
                 }
                 TransfersPanel(app, Modifier.align(Alignment.BottomEnd))
