@@ -8,7 +8,8 @@ import type { AuthRequest } from '../../middleware/auth.middleware.js'
 import { createAuditLog } from '../../utils/audit.js'
 import { ensureGoogleAppFolder, getAuthedGoogleClient, getImportStatus, PREVIEW_COPY_PREFIX, syncGoogleQuota } from '../google/google.service.js'
 import { buildS3ObjectKey, deleteS3Key, getS3ConfigForAccount, syncS3Quota, uploadS3Object } from '../s3/s3.service.js'
-import { PHOTOS_SCOPE, photosFolderName, registerPhotos } from './free-up-photos.js'
+import { hasUploadAccess } from '../photo-albums/photo-album.routes.js'
+import { PHOTOS_SCOPE, photosFolderName, photosKeyPrefix, registerPhotos } from './free-up-photos.js'
 
 /**
  * "Free up space": empties a full Google Drive by moving its files to the user's other drives.
@@ -55,6 +56,8 @@ export type Job = {
   /** Photos already copied by an earlier run. */
   skipped: number
   folderName: string | null
+  /** Where Google Photos picks went: drive = files in the other drives, photos = an album in another Google Photos. */
+  target?: 'drive' | 'photos'
   /** When the copied photos were taken, so the user knows what to select in Google Photos. */
   takenFrom?: Date
   takenTo?: Date
@@ -97,7 +100,7 @@ const str = (v: bigint | null | undefined) => (v === null || v === undefined ? n
 export function jobJson(job: Job | undefined | null) {
   if (!job) return null
   return {
-    id: job.id, kind: job.kind, skipped: job.skipped, folderName: job.folderName, takenFrom: job.takenFrom?.toISOString() ?? null, takenTo: job.takenTo?.toISOString() ?? null, state: job.state, totalFiles: job.totalFiles, totalBytes: job.totalBytes.toString(), doneFiles: job.doneFiles,
+    id: job.id, kind: job.kind, target: job.target ?? 'drive', skipped: job.skipped, folderName: job.folderName, takenFrom: job.takenFrom?.toISOString() ?? null, takenTo: job.takenTo?.toISOString() ?? null, state: job.state, totalFiles: job.totalFiles, totalBytes: job.totalBytes.toString(), doneFiles: job.doneFiles,
     movedBytes: job.movedBytes.toString(), current: job.current, outOfSpace: job.outOfSpace, error: job.error ?? null,
     freedBytes: job.usedBefore !== null && job.usedNow !== null && job.usedBefore > job.usedNow ? (job.usedBefore - job.usedNow).toString() : null,
     destinations: [...job.destinations.values()].map((d) => ({ ...d, bytes: d.bytes.toString() })),
@@ -310,7 +313,11 @@ export function registerFreeUp(router: Router) {
       const dests = await destinations(req.user!.id, account.id)
       // Google Photos copied out earlier (they still need deleting in Google Photos to free the space).
       const photosDir = await prisma.folder.findFirst({ where: { userId: req.user!.id, name: photosFolderName(account.email), parentId: null, deletedAt: null }, select: { id: true } })
-      const copied = photosDir ? await prisma.file.aggregate({ where: { userId: req.user!.id, folderId: photosDir.id, status: 'active' }, _count: { _all: true }, _sum: { sizeBytes: true }, _min: { takenAt: true }, _max: { takenAt: true } }) : null
+      const inDrive = photosDir ? await prisma.file.findMany({ where: { userId: req.user!.id, folderId: photosDir.id, status: 'active' }, select: { sizeBytes: true, takenAt: true } }) : []
+      // ...and the ones copied into another account's Google Photos.
+      const inPhotos = await prisma.photoAlbumItem.findMany({ where: { album: { userId: req.user!.id }, deviceKey: { startsWith: photosKeyPrefix(account.id) } }, select: { sizeBytes: true, takenAt: true } })
+      const copiedAll = [...inDrive, ...inPhotos]
+      const takenTimes = copiedAll.map((f) => f.takenAt).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())
 
       return res.json({
         account: { id: account.id, email: account.email, displayName: account.displayName, avatarUrl: account.avatarUrl, fullSync: account.fullSync },
@@ -325,11 +332,16 @@ export function registerFreeUp(router: Router) {
         nudgeTrash: { count: trashed.length, bytes: trashed.reduce((s, f) => s + f.sizeBytes, 0n).toString() },
         categories,
         largest,
-        destinations: dests.map((d) => ({ id: d.account.id, email: d.account.email, displayName: d.account.displayName, avatarUrl: d.account.avatarUrl, provider: d.account.provider, availableBytes: str(d.available) })),
+        destinations: dests.map((d) => ({
+          id: d.account.id, email: d.account.email, displayName: d.account.displayName, avatarUrl: d.account.avatarUrl, provider: d.account.provider, availableBytes: str(d.available),
+          photosUpload: d.account.provider === 'google_drive' && hasUploadAccess(d.account),
+        })),
         importing: getImportStatus(account.id),
-        photosCopied: copied && copied._count._all > 0 ? {
-          count: copied._count._all, bytes: (copied._sum.sizeBytes ?? 0n).toString(),
-          takenFrom: copied._min.takenAt?.toISOString() ?? null, takenTo: copied._max.takenAt?.toISOString() ?? null,
+        photosCopied: copiedAll.length > 0 ? {
+          count: copiedAll.length, bytes: copiedAll.reduce((s, f) => s + f.sizeBytes, 0n).toString(),
+          takenFrom: takenTimes[0]?.toISOString() ?? null, takenTo: takenTimes[takenTimes.length - 1]?.toISOString() ?? null,
+          // Every "taken" moment, so the app can list the days to select in Google Photos (in the phone's time zone).
+          taken: takenTimes.slice(-5000).map((d) => d.toISOString()),
         } : null,
         job: jobJson(jobs.get(account.id)),
       })

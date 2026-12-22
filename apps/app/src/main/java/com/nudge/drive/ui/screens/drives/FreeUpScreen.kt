@@ -47,7 +47,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -81,6 +80,7 @@ import com.nudge.drive.data.FreeUpJob
 import com.nudge.drive.data.FreeUpPlan
 import com.nudge.drive.data.NoticeType
 import com.nudge.drive.data.googlePhotosAccess
+import com.nudge.drive.data.googlePhotosUploadAccess
 import com.nudge.drive.data.googleSignIn
 import com.nudge.drive.ui.components.ConfirmDialog
 import com.nudge.drive.ui.components.GlassCard
@@ -168,8 +168,10 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
     var error by remember { mutableStateOf<String?>(null) }
     // Where files / photos go (null = automatic). Lives here so plan reloads and the photos flow keep it.
     var destination by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
-    val currentDestination by rememberUpdatedState(destination)
     var photos by rememberSaveable(accountId, stateSaver = PhotosFlowSaver) { mutableStateOf<PhotosFlow>(PhotosFlow.Idle) }
+    // Where Google Photos picks go: "photos" = an album in another account's Google Photos, "drive" = files on the other drives.
+    var photosTarget by rememberSaveable(accountId) { mutableStateOf("photos") }
+    var photosDest by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
     var jobAction by remember { mutableStateOf<JobAction?>(null) }
 
     fun load() = scope.launch {
@@ -198,8 +200,9 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
             if (!next.running) {
                 if (next.isPhotos) {
                     val copied = next.doneFiles - next.skipped
+                    val where = if (next.target == "photos") "in the Google Photos of ${next.destinations.firstOrNull()?.email ?: "your other account"}" else "on your other drives"
                     if (copied > 0) c.notices.post(NoticeType.Storage, "Copied $copied photos & videos from ${plan?.account?.email ?: "Google Photos"}",
-                        "They're safe on your other drives. Delete them in Google Photos to free the space.", system = false)
+                        "They're safe $where. Delete them in Google Photos to free the space.", system = false)
                 } else {
                     val freed = next.freedBytes.bytes().takeIf { it > 0 } ?: next.movedBytes.bytes()
                     c.notices.post(NoticeType.Storage, "Freed ${formatBytes(freed)} on ${plan?.account?.email ?: "your Drive"}",
@@ -212,6 +215,25 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
     }
 
     // ---- Google Photos: pick → the server copies them (see PhotosCard).
+
+    /** The target actually used, and its account (null = automatic, Drive only). */
+    fun photosChoice(p: FreeUpPlan): Pair<String, FreeUpDestination?> {
+        val googles = p.destinations.filter { it.isGoogle }
+        return if (photosTarget == "photos" && googles.isNotEmpty()) {
+            "photos" to (googles.firstOrNull { it.id == photosDest } ?: googles.maxByOrNull { it.availableBytes?.toLongOrNull() ?: 0L })
+        } else "drive" to p.destinations.firstOrNull { it.id == photosDest }
+    }
+
+    /** The account the photos go to must let Nudge add to its Google Photos. false = stop here. */
+    suspend fun allowPhotosUpload(dest: FreeUpDestination): Boolean = when (c.googlePhotosUploadAccess(dest.id, dest.email)) {
+        true -> { attempt { c.repo.freeUpPlan(accountId) }.onSuccess { plan = it }; true }
+        false -> false
+        null -> {
+            openGoogleSheet(ctx, c.repo.photoUploadConnectUrl(dest.email))
+            c.toast("Allow Google Photos for ${dest.email}, then tap Choose again.")
+            false
+        }
+    }
 
     suspend fun openPhotosSession(allowGrant: Boolean): PhotosFlow {
         val acct = plan?.account ?: return PhotosFlow.Idle
@@ -231,9 +253,14 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
 
     fun choosePhotos() {
         if (photos != PhotosFlow.Idle) return
+        val p = plan ?: return
         photos = PhotosFlow.CreatingSession
         scope.launch {
-            photos = try { openPhotosSession(allowGrant = true) }
+            photos = try {
+                val (target, dest) = photosChoice(p)
+                if (target == "photos" && dest != null && !dest.photosUpload && !allowPhotosUpload(dest)) PhotosFlow.Idle
+                else openPhotosSession(allowGrant = true)
+            }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { c.toast(e.msg()); PhotosFlow.Idle }
         }
@@ -280,7 +307,8 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
             if (!now.mediaItemsSet) continue
             photos = PhotosFlow.Starting(s.sessionId) // same key: this effect keeps running
             closeGoogleSheet(ctx) // back to Nudge by itself, straight into the copy
-            val started = attempt { c.repo.freeUpPhotosStart(accountId, s.sessionId, currentDestination) }
+            val (target, dest) = plan?.let { photosChoice(it) } ?: ("drive" to null)
+            val started = attempt { c.repo.freeUpPhotosStart(accountId, s.sessionId, dest?.id, target) }
                 .onFailure { c.toast(it.msg()) }.getOrNull()
             photos = PhotosFlow.Idle
             started?.let { job = it }
@@ -339,7 +367,10 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
                         },
                     )
                     else -> if (p != null) PlanView(c, p, destination, onDestination = { destination = it }, reload = { load() }, onStarted = { job = it }) {
-                        PhotosCard(p, photos, onChoose = { choosePhotos() }, onOpenAgain = { reopenPhotos() },
+                        val (target, dest) = photosChoice(p)
+                        PhotosCard(p, photos, target, chooser = {
+                            PhotosDestChooser(p, target, dest, onTarget = { photosTarget = it; photosDest = null }, onDest = { photosDest = it })
+                        }, onChoose = { choosePhotos() }, onOpenAgain = { reopenPhotos() },
                             onCancel = { if (photos is PhotosFlow.Picking || photos == PhotosFlow.AwaitingGrant) photos = PhotosFlow.Idle })
                     }
                 }
@@ -430,7 +461,7 @@ private fun PlanView(
         if (photosWorth) {
             item { SectionLabel("Google Photos") }
             item { photosCard() }
-            p.photosCopied?.let { pc -> item { DeleteInPhotosCard(c, p, pc.count, pc.takenFrom, pc.takenTo) } }
+            p.photosCopied?.let { pc -> item { DeleteInPhotosCard(c, p, pc.count, pc.takenFrom, pc.takenTo, pc.taken) } }
         }
         if (showMove) item { SectionLabel("Move files to your other drives") }
 
@@ -777,9 +808,11 @@ private fun JobView(c: AppContainer, p: FreeUpPlan, j: FreeUpJob, pending: JobAc
                     Text(
                         when {
                             photos && running -> "Copying ${j.doneFiles} of ${j.totalFiles} from Google Photos · ${formatBytes(moved)} so far"
-                            photos && j.state == "done" && copied > 0 -> "${formatBytes(moved)} is safe on your other drives, in the folder “${j.folderName ?: "Google Photos"}”." +
+                            photos && j.state == "done" && copied > 0 -> (if (j.target == "photos")
+                                "${formatBytes(moved)} is safe in the Google Photos of ${j.destinations.firstOrNull()?.email ?: "your other account"}, in the album “${j.folderName ?: "Google Photos"}”."
+                                else "${formatBytes(moved)} is safe on your other drives, in the folder “${j.folderName ?: "Google Photos"}”.") +
                                 (if (j.skipped > 0) " ${j.skipped} were already copied before." else "")
-                            photos && j.state == "done" && j.skipped > 0 -> "All ${j.skipped} were copied before. They're in “${j.folderName ?: "Google Photos"}”."
+                            photos && j.state == "done" && j.skipped > 0 -> if (j.target == "photos") "All ${j.skipped} were copied to that Google Photos before." else "All ${j.skipped} were copied before. They're in “${j.folderName ?: "Google Photos"}”."
                             photos && j.state == "cancelled" -> "Copied $copied (${formatBytes(moved)}) before stopping. Nothing was removed from Google Photos."
                             photos && j.state == "done" -> "None of them could be copied. Everything is still in Google Photos."
                             running -> "Moving ${j.doneFiles} of ${j.totalFiles} files from ${p.account.email}"
@@ -924,7 +957,7 @@ private fun DriveBubble(avatar: String?, s3: Boolean = false, extra: Int = 0) {
  * in Google Photos (no app may delete there).
  */
 @Composable
-private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, onChoose: () -> Unit, onOpenAgain: () -> Unit, onCancel: () -> Unit) {
+private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, target: String, chooser: @Composable () -> Unit, onChoose: () -> Unit, onOpenAgain: () -> Unit, onCancel: () -> Unit) {
     val other = p.quota.otherBytes.bytes()
 
     GlassCard(Modifier.fillMaxWidth(), strong = true, padding = PaddingValues(20.dp)) {
@@ -936,7 +969,8 @@ private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, onChoose: () -> Unit, on
             Column(Modifier.weight(1f)) {
                 Text("Copy your Google Photos out", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
                 Text(
-                    "${formatBytes(other)} of this account is Google Photos and Gmail. Pick photos and videos, and Nudge copies the full-quality originals to your other drives.",
+                    "${formatBytes(other)} of this account is Google Photos and Gmail. Pick photos and videos, and Nudge copies the full-quality originals " +
+                        (if (target == "photos") "into another account's Google Photos." else "to your other drives."),
                     style = MaterialTheme.typography.bodySmall, color = Nd.Muted, modifier = Modifier.padding(top = 2.dp),
                 )
             }
@@ -944,10 +978,12 @@ private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, onChoose: () -> Unit, on
         Spacer(Modifier.height(16.dp))
         AnimatedContent(flow, contentKey = { it is PhotosFlow.Idle || it is PhotosFlow.CreatingSession }, label = "photos") { f ->
             if (f is PhotosFlow.Idle || f is PhotosFlow.CreatingSession) Column {
+                if (p.destinations.isNotEmpty()) { chooser(); Spacer(Modifier.height(16.dp)) }
                 PrimaryButton("Choose from Google Photos", Modifier.fillMaxWidth(), enabled = p.destinations.isNotEmpty(), loading = f is PhotosFlow.CreatingSession, icon = Lucide.Images, onClick = onChoose)
                 Spacer(Modifier.height(14.dp))
                 Step(1, "Pick photos and videos in Google Photos (up to 2,000 at a time).")
-                Step(2, "Nudge copies the originals to your other drives. Nothing is removed yet.")
+                Step(2, if (target == "photos") "Nudge copies them into a new album in the other account's Google Photos. Nothing is removed yet."
+                    else "Nudge copies the originals to your other drives. Nothing is removed yet.")
                 Step(3, "You delete them in Google Photos, and the space is free again.")
                 if (!p.photosAccess) Text(
                     "Google will ask once to let Nudge see the photos you pick. Nudge never sees the rest of your library.",
@@ -973,6 +1009,36 @@ private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, onChoose: () -> Unit, on
     }
 }
 
+/** Google Photos of another account (default) or files on the other drives, and which account. */
+@Composable
+private fun PhotosDestChooser(p: FreeUpPlan, target: String, dest: FreeUpDestination?, onTarget: (String) -> Unit, onDest: (String?) -> Unit) {
+    val googles = p.destinations.filter { it.isGoogle }
+    Column {
+        Text("Where should they go?", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+        if (googles.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AmountChip("Google Photos", target == "photos", recommended = false) { onTarget("photos") }
+                AmountChip("Google Drive", target == "drive", recommended = false) { onTarget("drive") }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.Surface.copy(alpha = 0.6f)).padding(4.dp)) {
+            if (target == "drive") {
+                val all = if (p.destinations.any { it.availableBytes == null }) null else p.destinations.sumOf { it.availableBytes.bytes() }
+                DestRow(null, "Automatic", "The drives with the most free space", all, dest == null) { onDest(null) }
+            }
+            (if (target == "photos") googles else p.destinations).forEach { d ->
+                val sub = when {
+                    target != "photos" -> if (d.isGoogle) "Google Drive · ${d.email}" else d.email
+                    d.photosUpload -> "Google Photos · ${d.email}"
+                    else -> "Google Photos · Google asks once"
+                }
+                DestRow(d, d.displayName ?: d.email, sub, d.availableBytes?.toLongOrNull(), dest?.id == d.id) { onDest(d.id) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Step(n: Int, text: String) {
     Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
@@ -985,18 +1051,20 @@ private fun Step(n: Int, text: String) {
 }
 
 /**
- * No app may delete from Google Photos, so the last step is the user's. It still happens inside Nudge:
- * Google Photos opens in the same in-app sheet as the picker (already signed in), with the dates to
- * select, and the space freed is shown live when the user comes back.
+ * No app may select or delete anything in Google Photos (Google has no API for it), so the last step is
+ * the user's. Nudge makes it as short as it can: it opens the Google Photos app (already signed in on the
+ * phone, so no new sign-in), says which account to be in, and lists the exact days to select.
  */
 @Composable
-private fun DeleteInPhotosCard(c: AppContainer, p: FreeUpPlan, count: Int, takenFrom: String?, takenTo: String?) {
+private fun DeleteInPhotosCard(c: AppContainer, p: FreeUpPlan, count: Int, takenFrom: String?, takenTo: String?, taken: List<String> = emptyList()) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val usedBefore = remember(p) { p.quota.usedBytes.bytes() }
     var usedNow by remember { mutableStateOf<Long?>(null) }
     var checking by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf(false) }
+    var allDays by remember { mutableStateOf(false) }
+    val email = p.account.email
 
     fun check() = scope.launch {
         checking = true
@@ -1006,14 +1074,19 @@ private fun DeleteInPhotosCard(c: AppContainer, p: FreeUpPlan, count: Int, taken
     // Back from Google Photos: show what came free.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (opened) check() }
 
-    val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy") }
-    fun day(iso: String?) = iso?.let { runCatching { java.time.Instant.parse(it).atZone(java.time.ZoneId.systemDefault()).toLocalDate().format(fmt) }.getOrNull() }
-    val from = day(takenFrom)
-    val to = day(takenTo)
-    val range = when {
-        from == null || to == null -> null
-        from == to -> "all taken on $from"
-        else -> "taken between $from and $to"
+    val zone = remember { java.time.ZoneId.systemDefault() }
+    val fmt = remember { java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM yyyy") }
+    fun date(iso: String?) = iso?.let { runCatching { java.time.Instant.parse(it).atZone(zone).toLocalDate() }.getOrNull() }
+    // Newest first, like Google Photos.
+    val days = remember(taken) { taken.mapNotNull { date(it) }.groupingBy { it }.eachCount().toList().sortedByDescending { it.first } }
+    val from = date(takenFrom)?.format(fmt)
+    val to = date(takenTo)?.format(fmt)
+
+    /** The Google Photos app (signed in already); the browser, in the right account, if it isn't installed. */
+    fun openPhotos(path: String) {
+        opened = true
+        val app = Intent(Intent.ACTION_VIEW, Uri.parse("https://photos.google.com/$path")).setPackage("com.google.android.apps.photos")
+        runCatching { ctx.startActivity(app) }.onFailure { openGoogleSheet(ctx, "https://photos.google.com/$path?authuser=${Uri.encode(email)}") }
     }
 
     GlassCard(Modifier.fillMaxWidth(), strong = true, padding = PaddingValues(20.dp)) {
@@ -1023,33 +1096,56 @@ private fun DeleteInPhotosCard(c: AppContainer, p: FreeUpPlan, count: Int, taken
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Now delete the originals", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
-                Text("Google only lets you delete in Google Photos itself, so it opens right here. Your copies are safe.",
+                Text("Now delete the $count originals", style = MaterialTheme.typography.titleSmall, color = Nd.Ink)
+                Text("Your copies are safe. Google lets no app select or delete in Google Photos, so this step happens in the Google Photos app.",
                     style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
             }
         }
-        if (range != null) {
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nd.Mist).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(p.account.avatarUrl, null, Modifier.size(28.dp).clip(CircleShape))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Delete them from $email", style = MaterialTheme.typography.labelLarge, color = Nd.Ink)
+                Text("In Google Photos, tap your profile picture (top right) and switch to this account if it shows another one.",
+                    style = MaterialTheme.typography.bodySmall, color = Nd.Muted)
+            }
+        }
+        if (days.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(if (days.size == 1) "Select this day" else "Select these ${days.size} days", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nd.Surface.copy(alpha = 0.6f)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                (if (allDays) days else days.take(6)).forEach { (d, n) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Lucide.CalendarDays, null, tint = Nd.Iris, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(d.format(fmt), style = MaterialTheme.typography.bodyMedium, color = Nd.Ink, modifier = Modifier.weight(1f))
+                        Text("$n copied", style = MaterialTheme.typography.labelMedium, color = Nd.Muted)
+                    }
+                }
+                if (days.size > 6) Text(
+                    if (allDays) "Show fewer" else "Show all ${days.size} days",
+                    style = MaterialTheme.typography.labelLarge, color = Nd.Iris,
+                    modifier = Modifier.padding(vertical = 6.dp).bounceClick { allDays = !allDays },
+                )
+            }
+        } else if (from != null && to != null) {
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Nd.Mist).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Lucide.CalendarDays, null, tint = Nd.Iris, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
-                Text("The $count copied are $range.", style = MaterialTheme.typography.bodySmall, color = Nd.Ink)
+                Text(if (from == to) "The $count copied were all taken on $from." else "The $count copied were taken between $from and $to.",
+                    style = MaterialTheme.typography.bodySmall, color = Nd.Ink)
             }
         }
         Spacer(Modifier.height(12.dp))
-        Step(1, "Tap the circle next to a date to select that whole day, or long-press and drag across photos.")
-        Step(2, "Tap the bin icon to delete them.")
-        Step(3, "Then empty the bin, or Google keeps using the space for 60 days.")
+        Step(1, "In Google Photos, find each day above and tap the circle next to its date to select the whole day. If a day has other photos you didn't copy, untick those.")
+        Step(2, "Tap Delete (the bin icon), then Move to bin.")
+        Step(3, "Empty the bin, or Google keeps using the space for 60 days.")
         Spacer(Modifier.height(14.dp))
-        PrimaryButton("1 · Delete in Google Photos", Modifier.fillMaxWidth(), icon = Lucide.Trash2, container = Nd.Warn) {
-            opened = true
-            openGoogleSheet(ctx, "https://photos.google.com/")
-        }
+        PrimaryButton("1 · Open Google Photos", Modifier.fillMaxWidth(), icon = Lucide.Images, container = Nd.Warn) { openPhotos("") }
         Spacer(Modifier.height(10.dp))
-        SecondaryButton("2 · Empty the bin", Modifier.fillMaxWidth(), icon = Lucide.Trash) {
-            opened = true
-            openGoogleSheet(ctx, "https://photos.google.com/trash")
-        }
+        SecondaryButton("2 · Open the bin", Modifier.fillMaxWidth(), icon = Lucide.Trash) { openPhotos("trash") }
 
         val now = usedNow
         if (now != null || checking) {
@@ -1062,7 +1158,7 @@ private fun DeleteInPhotosCard(c: AppContainer, p: FreeUpPlan, count: Int, taken
                 Spacer(Modifier.width(10.dp))
                 Text(
                     when {
-                        checking -> "Checking the space on ${p.account.email}…"
+                        checking -> "Checking the space on $email…"
                         freed > 0 -> "${formatBytes(freed)} freed · ${formatBytes(now!!)} used now"
                         else -> "Still ${formatBytes(now!!)} used. Google can take a few minutes after the bin is emptied."
                     },
@@ -1072,12 +1168,11 @@ private fun DeleteInPhotosCard(c: AppContainer, p: FreeUpPlan, count: Int, taken
             }
         }
         Text(
-            "Prefer the Google Photos app?",
+            "No Google Photos app? Use the browser",
             style = MaterialTheme.typography.labelMedium, color = Nd.Iris, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp).bounceClick {
                 opened = true
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://photos.google.com/")).setPackage("com.google.android.apps.photos")
-                runCatching { ctx.startActivity(intent) }.onFailure { openCustomTab(ctx, "https://photos.google.com/") }
+                openGoogleSheet(ctx, "https://photos.google.com/?authuser=${Uri.encode(email)}")
             },
         )
     }

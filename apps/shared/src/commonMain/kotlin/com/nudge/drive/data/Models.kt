@@ -169,7 +169,11 @@ data class AuditLog(
 @Serializable data class FreeUpQuota(val totalBytes: String? = null, val usedBytes: String = "0", val driveBytes: String = "0", val driveTrashBytes: String = "0", val otherBytes: String = "0")
 @Serializable data class FreeUpCategory(val key: String, val count: Int = 0, val bytes: String = "0")
 @Serializable data class FreeUpFile(val id: String, val name: String, val mimeType: String = "", val sizeBytes: String = "0", val category: String = "other")
-@Serializable data class FreeUpDestination(val id: String, val email: String, val displayName: String? = null, val avatarUrl: String? = null, val provider: String = "google_drive", val availableBytes: String? = null) {
+@Serializable data class FreeUpDestination(
+    val id: String, val email: String, val displayName: String? = null, val avatarUrl: String? = null, val provider: String = "google_drive", val availableBytes: String? = null,
+    /** This Google account already lets Nudge add photos to its Google Photos. */
+    val photosUpload: Boolean = false,
+) {
     val isGoogle: Boolean get() = provider == "google_drive"
 }
 @Serializable data class FreeUpTrash(val count: Int = 0, val bytes: String = "0")
@@ -182,6 +186,8 @@ data class AuditLog(
     val destinations: List<FreeUpJobDest> = emptyList(), val failures: List<FreeUpFailure> = emptyList(), val failedCount: Int = 0,
     /** "move" = Drive files moved off the Drive; "photos" = Google Photos picks copied to other drives. */
     val kind: String = "move", val skipped: Int = 0, val folderName: String? = null,
+    /** Photos only: "photos" = into an album (named [folderName]) in another Google Photos, "drive" = files in a Nudge folder. */
+    val target: String = "drive",
     /** When the copied Google Photos were taken (ISO), to find them again in Google Photos. */
     val takenFrom: String? = null, val takenTo: String? = null,
 ) {
@@ -197,7 +203,11 @@ data class AuditLog(
     /** Google Photos already copied out of this account (originals still to delete in Google Photos). */
     val photosCopied: PhotosCopied? = null,
 )
-@Serializable data class PhotosCopied(val count: Int = 0, val bytes: String = "0", val takenFrom: String? = null, val takenTo: String? = null)
+@Serializable data class PhotosCopied(
+    val count: Int = 0, val bytes: String = "0", val takenFrom: String? = null, val takenTo: String? = null,
+    /** When each copied photo was taken (ISO), to list the days to select in Google Photos. */
+    val taken: List<String> = emptyList(),
+)
 @Serializable data class PhotosSession(val id: String, val pickerUri: String? = null, val mediaItemsSet: Boolean = false, val pollIntervalMs: Long = 4000)
 @Serializable data class PhotosSessionResponse(val session: PhotosSession)
 @Serializable data class FreeUpJobResponse(val job: FreeUpJob? = null)

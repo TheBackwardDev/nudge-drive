@@ -25,7 +25,7 @@ export const PHOTOS_APP_EDIT_SCOPE = 'https://www.googleapis.com/auth/photoslibr
 export const PHOTOS_UPLOAD_SCOPES = [PHOTOS_APPEND_SCOPE, PHOTOS_APP_READ_SCOPE, PHOTOS_APP_EDIT_SCOPE]
 const LIBRARY = 'https://photoslibrary.googleapis.com/v1'
 
-class AlbumError extends Error {
+export class AlbumError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message) }
 }
 
@@ -40,7 +40,7 @@ function fail(res: Response, next: NextFunction, error: unknown) {
 }
 
 const granted = (account: ConnectedAccount) => (account.scopes as string[] | null) ?? []
-const hasUploadAccess = (account: ConnectedAccount) => granted(account).includes(PHOTOS_APPEND_SCOPE)
+export const hasUploadAccess = (account: ConnectedAccount) => granted(account).includes(PHOTOS_APPEND_SCOPE)
 const hasEditAccess = (account: ConnectedAccount) => granted(account).includes(PHOTOS_APP_EDIT_SCOPE)
 
 async function googleAccount(req: AuthRequest, accountId: string) {
@@ -64,7 +64,7 @@ async function fullToken(account: ConnectedAccount) {
  * phone never holds a token that could read the user's Drive. Falls back to the normal token if Google
  * won't narrow it.
  */
-async function uploadPass(account: ConnectedAccount) {
+export async function uploadPass(account: ConnectedAccount) {
   try {
     if (account.refreshTokenEncrypted && account.providerConfigId) {
       const config = await prisma.providerConfig.findUniqueOrThrow({ where: { id: account.providerConfigId } })
@@ -83,7 +83,7 @@ async function uploadPass(account: ConnectedAccount) {
   return fullToken(account)
 }
 
-async function library<T>(account: ConnectedAccount, path: string, body: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
+export async function library<T>(account: ConnectedAccount, path: string, body: unknown, method: 'POST' | 'PATCH' = 'POST'): Promise<T> {
   const { token } = await fullToken(account)
   const r = await fetch(LIBRARY + path, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
   const json = (await r.json().catch(() => ({}))) as T & { error?: { message?: string; status?: string } }

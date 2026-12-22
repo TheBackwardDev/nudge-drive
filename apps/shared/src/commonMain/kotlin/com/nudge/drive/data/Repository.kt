@@ -92,8 +92,9 @@ class Repository(private val api: ApiClient, val webBase: String) {
     suspend fun freeUpPhotosGrant(id: String, code: String) = api.post<StatusResponse>("/storage/free-up/$id/photos/grant", jsonOf("code" to code))
     suspend fun freeUpPhotosSession(id: String) = api.post<PhotosSessionResponse>("/storage/free-up/$id/photos/session").session
     suspend fun freeUpPhotosSessionStatus(id: String, sessionId: String) = api.get<PhotosSessionResponse>("/storage/free-up/$id/photos/session/$sessionId").session
-    suspend fun freeUpPhotosStart(id: String, sessionId: String, destinationId: String?) =
-        api.post<FreeUpJobResponse>("/storage/free-up/$id/photos/start", jsonOf("sessionId" to sessionId, "destinationId" to destinationId)).job
+    /** [target] "photos" = into an album in the destination's Google Photos, "drive" = files on the other drives. */
+    suspend fun freeUpPhotosStart(id: String, sessionId: String, destinationId: String?, target: String = "drive") =
+        api.post<FreeUpJobResponse>("/storage/free-up/$id/photos/start", jsonOf("sessionId" to sessionId, "destinationId" to destinationId, "target" to target)).job
 
     suspend fun importDrive(id: String) = api.post<ImportStatus>("/connected-accounts/$id/import-drive")
     suspend fun importStatus(id: String) = api.get<ImportStatus>("/connected-accounts/$id/import-status")

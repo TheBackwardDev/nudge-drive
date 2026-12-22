@@ -145,7 +145,7 @@ const val PHOTOS_SCOPE = "https://www.googleapis.com/auth/photospicker.mediaitem
 suspend fun AppContainer.googlePhotosAccess(accountId: String, email: String): Boolean? {
     val native = googleNative ?: return null
     val config = runCatching { repo.googleNativeConfig() }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; return null }
-    return when (val r = native.authorize(config.clientId, (config.scopes + PHOTOS_SCOPE).distinct(), email)) {
+    return when (val r = native.authorize(config.clientId, (config.scopes + ALL_PHOTOS_SCOPES).distinct(), email)) {
         GoogleNative.Result.Cancelled -> false
         is GoogleNative.Result.Unavailable -> { Log.w("GoogleNative", "Photos access via browser: ${r.why}"); null }
         is GoogleNative.Result.Code -> { repo.freeUpPhotosGrant(accountId, r.code); true }
@@ -160,13 +160,19 @@ val PHOTOS_UPLOAD_SCOPES = listOf(
 )
 
 /**
+ * Every Google Photos permission Nudge uses, asked together: Google's in-app consent only keeps what
+ * the last request asked for, so asking for one alone would drop the others.
+ */
+val ALL_PHOTOS_SCOPES get() = listOf(PHOTOS_SCOPE) + PHOTOS_UPLOAD_SCOPES
+
+/**
  * Lets Nudge add photos to this Google account's Google Photos, in the app.
  * true = granted, false = the user backed out, null = native sign-in unavailable (use the browser).
  */
 suspend fun AppContainer.googlePhotosUploadAccess(accountId: String, email: String): Boolean? {
     val native = googleNative ?: return null
     val config = runCatching { repo.googleNativeConfig() }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; return null }
-    return when (val r = native.authorize(config.clientId, (config.scopes + PHOTOS_UPLOAD_SCOPES).distinct(), email)) {
+    return when (val r = native.authorize(config.clientId, (config.scopes + ALL_PHOTOS_SCOPES).distinct(), email)) {
         GoogleNative.Result.Cancelled -> false
         is GoogleNative.Result.Unavailable -> { Log.w("GoogleNative", "Photos upload access via browser: ${r.why}"); null }
         is GoogleNative.Result.Code -> { repo.photoUploadGrant(accountId, r.code); true }
