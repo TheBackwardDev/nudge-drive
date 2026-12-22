@@ -33,8 +33,8 @@ android {
         applicationId = "com.nudge.drive"
         minSdk = 26
         targetSdk = 36
-        versionCode = 21
-        versionName = "1.9.8"
+        versionCode = 22
+        versionName = "1.9.9"
         buildConfigField("String", "API_BASE", "\"https://nudge.qd.je/api\"")
         buildConfigField("String", "WEB_BASE", "\"https://nudge.qd.je\"")
     }

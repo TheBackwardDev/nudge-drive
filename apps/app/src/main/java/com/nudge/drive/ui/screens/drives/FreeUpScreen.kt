@@ -169,8 +169,7 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
     // Where files / photos go (null = automatic). Lives here so plan reloads and the photos flow keep it.
     var destination by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
     var photos by rememberSaveable(accountId, stateSaver = PhotosFlowSaver) { mutableStateOf<PhotosFlow>(PhotosFlow.Idle) }
-    // Where Google Photos picks go: "photos" = an album in another account's Google Photos, "drive" = files on the other drives.
-    var photosTarget by rememberSaveable(accountId) { mutableStateOf("photos") }
+    // The Google account whose Google Photos the picks are copied into (the user must choose it).
     var photosDest by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
     var jobAction by remember { mutableStateOf<JobAction?>(null) }
 
@@ -216,12 +215,13 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
 
     // ---- Google Photos: pick → the server copies them (see PhotosCard).
 
-    /** The target actually used, and its account (null = automatic, Drive only). */
+    /**
+     * Where the picks go: another account's Google Photos (the account the user chose; null = not chosen
+     * yet). Only with no other Google account at all do they go to the other drives (S3), automatically.
+     */
     fun photosChoice(p: FreeUpPlan): Pair<String, FreeUpDestination?> {
         val googles = p.destinations.filter { it.isGoogle }
-        return if (photosTarget == "photos" && googles.isNotEmpty()) {
-            "photos" to (googles.firstOrNull { it.id == photosDest } ?: googles.maxByOrNull { it.availableBytes?.toLongOrNull() ?: 0L })
-        } else "drive" to p.destinations.firstOrNull { it.id == photosDest }
+        return if (googles.isNotEmpty()) "photos" to googles.firstOrNull { it.id == photosDest } else "drive" to null
     }
 
     /** The account the photos go to must let Nudge add to its Google Photos. false = stop here. */
@@ -258,7 +258,8 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
         scope.launch {
             photos = try {
                 val (target, dest) = photosChoice(p)
-                if (target == "photos" && dest != null && !dest.photosUpload && !allowPhotosUpload(dest)) PhotosFlow.Idle
+                if (target == "photos" && dest == null) { c.toast("First choose the account the photos should go to."); PhotosFlow.Idle }
+                else if (target == "photos" && dest != null && !dest.photosUpload && !allowPhotosUpload(dest)) PhotosFlow.Idle
                 else openPhotosSession(allowGrant = true)
             }
             catch (e: CancellationException) { throw e }
@@ -368,8 +369,10 @@ fun FreeUpScreen(c: AppContainer, nav: NavController, accountId: String) {
                     )
                     else -> if (p != null) PlanView(c, p, destination, onDestination = { destination = it }, reload = { load() }, onStarted = { job = it }) {
                         val (target, dest) = photosChoice(p)
-                        PhotosCard(p, photos, target, chooser = {
-                            PhotosDestChooser(p, target, dest, onTarget = { photosTarget = it; photosDest = null }, onDest = { photosDest = it })
+                        PhotosCard(p, photos, target, ready = target != "photos" || dest != null, chooser = {
+                            if (target == "photos") PhotosFromTo(p, dest, onDest = { photosDest = it }, onFrom = { id ->
+                                if (id != accountId) nav.navigate(com.nudge.drive.ui.nav.Routes.freeUp(id)) { popUpTo(com.nudge.drive.ui.nav.Routes.FreeUp) { inclusive = true } }
+                            })
                         }, onChoose = { choosePhotos() }, onOpenAgain = { reopenPhotos() },
                             onCancel = { if (photos is PhotosFlow.Picking || photos == PhotosFlow.AwaitingGrant) photos = PhotosFlow.Idle })
                     }
@@ -456,7 +459,8 @@ private fun PlanView(
 
         // Most full accounts are full of Google Photos, which only the Photos picker can reach.
         val hasFiles = catBytes.values.any { it > 0 }
-        val photosWorth = p.quota.otherBytes.bytes() > 256L * 1024 * 1024
+        // Shown whenever there's another Google account to move them to, so it never depends on which drive was opened.
+        val photosWorth = p.quota.otherBytes.bytes() > 256L * 1024 * 1024 || p.destinations.any { it.isGoogle }
         val showMove = hasFiles || !photosWorth
         if (photosWorth) {
             item { SectionLabel("Google Photos") }
@@ -496,9 +500,10 @@ private fun PlanView(
                     }
                 }
             }
-            item {
+            // Only for moving Drive files (the Google Photos card above has its own FROM → TO).
+            if (showMove) item {
                 Column {
-                    Text(if (showMove) "Move them to" else "Copy them to", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
+                    Text(if (photosWorth) "Move the Drive files to" else "Move them to", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
                     GlassCard(Modifier.fillMaxWidth(), padding = PaddingValues(6.dp)) {
                         DestRow(null, "Automatic", "Spread across the drives with the most free space", destFree, destination == null) { onDestination(null) }
                         p.destinations.forEach { d ->
@@ -709,7 +714,7 @@ private fun AmountChip(text: String, selected: Boolean, recommended: Boolean, on
 }
 
 @Composable
-private fun DestRow(d: FreeUpDestination?, title: String, sub: String, free: Long?, selected: Boolean, onClick: () -> Unit) {
+private fun DestRow(d: FreeUpDestination?, title: String, sub: String, free: Long?, selected: Boolean, freeText: String? = null, onClick: () -> Unit) {
     val bg by animateColorAsState(if (selected) Nd.Mist else Color.Transparent, label = "dbg")
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg).bounceClick(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -728,7 +733,7 @@ private fun DestRow(d: FreeUpDestination?, title: String, sub: String, free: Lon
             Text(title, style = MaterialTheme.typography.titleSmall, color = Nd.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(sub, style = MaterialTheme.typography.bodySmall, color = Nd.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(if (free == null) "No limit" else "${formatBytes(free)} free", style = MaterialTheme.typography.labelMedium, color = Nd.Muted, modifier = Modifier.padding(horizontal = 8.dp))
+        Text(freeText ?: if (free == null) "No limit" else "${formatBytes(free)} free", style = MaterialTheme.typography.labelMedium, color = Nd.Muted, modifier = Modifier.padding(horizontal = 8.dp))
         Icon(if (selected) Lucide.CircleDot else Lucide.Circle, null, tint = if (selected) Nd.Iris else Nd.Subtle, modifier = Modifier.size(20.dp))
     }
 }
@@ -957,7 +962,7 @@ private fun DriveBubble(avatar: String?, s3: Boolean = false, extra: Int = 0) {
  * in Google Photos (no app may delete there).
  */
 @Composable
-private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, target: String, chooser: @Composable () -> Unit, onChoose: () -> Unit, onOpenAgain: () -> Unit, onCancel: () -> Unit) {
+private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, target: String, ready: Boolean, chooser: @Composable () -> Unit, onChoose: () -> Unit, onOpenAgain: () -> Unit, onCancel: () -> Unit) {
     val other = p.quota.otherBytes.bytes()
 
     GlassCard(Modifier.fillMaxWidth(), strong = true, padding = PaddingValues(20.dp)) {
@@ -967,7 +972,7 @@ private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, target: String, chooser:
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("Copy your Google Photos out", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
+                Text(if (target == "photos") "Move Google Photos to another account" else "Copy your Google Photos out", style = MaterialTheme.typography.titleMedium, color = Nd.Ink)
                 Text(
                     "${formatBytes(other)} of this account is Google Photos and Gmail. Pick photos and videos, and Nudge copies the full-quality originals " +
                         (if (target == "photos") "into another account's Google Photos." else "to your other drives."),
@@ -979,9 +984,13 @@ private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, target: String, chooser:
         AnimatedContent(flow, contentKey = { it is PhotosFlow.Idle || it is PhotosFlow.CreatingSession }, label = "photos") { f ->
             if (f is PhotosFlow.Idle || f is PhotosFlow.CreatingSession) Column {
                 if (p.destinations.isNotEmpty()) { chooser(); Spacer(Modifier.height(16.dp)) }
-                PrimaryButton("Choose from Google Photos", Modifier.fillMaxWidth(), enabled = p.destinations.isNotEmpty(), loading = f is PhotosFlow.CreatingSession, icon = Lucide.Images, onClick = onChoose)
+                val from = p.account.email.substringBefore('@')
+                PrimaryButton(
+                    when { !ready -> "Choose where they go first"; target == "photos" -> "Pick photos from $from"; else -> "Choose from Google Photos" },
+                    Modifier.fillMaxWidth(), enabled = p.destinations.isNotEmpty() && ready, loading = f is PhotosFlow.CreatingSession, icon = Lucide.Images, onClick = onChoose)
                 Spacer(Modifier.height(14.dp))
-                Step(1, "Pick photos and videos in Google Photos (up to 2,000 at a time).")
+                Step(1, if (target == "photos") "Google Photos of ${p.account.email} opens. Pick photos and videos there (up to 2,000 at a time), then tap Done."
+                    else "Pick photos and videos in Google Photos (up to 2,000 at a time).")
                 Step(2, if (target == "photos") "Nudge copies them into a new album in the other account's Google Photos. Nothing is removed yet."
                     else "Nudge copies the originals to your other drives. Nothing is removed yet.")
                 Step(3, "You delete them in Google Photos, and the space is free again.")
@@ -1009,31 +1018,34 @@ private fun PhotosCard(p: FreeUpPlan, flow: PhotosFlow, target: String, chooser:
     }
 }
 
-/** Google Photos of another account (default) or files on the other drives, and which account. */
+/** FROM (this account; tap another to switch) → TO (whose Google Photos they go into). */
 @Composable
-private fun PhotosDestChooser(p: FreeUpPlan, target: String, dest: FreeUpDestination?, onTarget: (String) -> Unit, onDest: (String?) -> Unit) {
+private fun PhotosFromTo(p: FreeUpPlan, dest: FreeUpDestination?, onFrom: (String) -> Unit, onDest: (String) -> Unit) {
     val googles = p.destinations.filter { it.isGoogle }
+    val me = FreeUpDestination(p.account.id, p.account.email, p.account.displayName, p.account.avatarUrl, availableBytes = null)
     Column {
-        Text("Where should they go?", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp))
-        if (googles.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AmountChip("Google Photos", target == "photos", recommended = false) { onTarget("photos") }
-                AmountChip("Google Drive", target == "drive", recommended = false) { onTarget("drive") }
-            }
-            Spacer(Modifier.height(10.dp))
+        // The one line that says exactly what will happen.
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Nd.Mist).padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(p.account.email.substringBefore('@'), style = MaterialTheme.typography.titleSmall, color = Nd.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            Icon(Lucide.ArrowRight, null, tint = Nd.Iris, modifier = Modifier.padding(horizontal = 10.dp).size(18.dp))
+            Text(dest?.email?.substringBefore('@') ?: "choose below", style = MaterialTheme.typography.titleSmall,
+                color = if (dest == null) Nd.Muted else Nd.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         }
+        Spacer(Modifier.height(14.dp))
+        Text("1 · FROM: whose photos to move", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.Surface.copy(alpha = 0.6f)).padding(4.dp)) {
-            if (target == "drive") {
-                val all = if (p.destinations.any { it.availableBytes == null }) null else p.destinations.sumOf { it.availableBytes.bytes() }
-                DestRow(null, "Automatic", "The drives with the most free space", all, dest == null) { onDest(null) }
-            }
-            (if (target == "photos") googles else p.destinations).forEach { d ->
-                val sub = when {
-                    target != "photos" -> if (d.isGoogle) "Google Drive · ${d.email}" else d.email
-                    d.photosUpload -> "Google Photos · ${d.email}"
-                    else -> "Google Photos · Google asks once"
-                }
-                DestRow(d, d.displayName ?: d.email, sub, d.availableBytes?.toLongOrNull(), dest?.id == d.id) { onDest(d.id) }
+            DestRow(me, me.email.substringBefore('@'), me.email, null, selected = true, freeText = "") { }
+            googles.forEach { d -> DestRow(d, d.email.substringBefore('@'), d.email, null, selected = false, freeText = "") { onFrom(d.id) } }
+        }
+        Spacer(Modifier.height(14.dp))
+        Text("2 · TO: which account's Google Photos", style = MaterialTheme.typography.labelLarge, color = Nd.Muted, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Nd.Surface.copy(alpha = 0.6f)).padding(4.dp)) {
+            googles.forEach { d ->
+                DestRow(d, d.email.substringBefore('@'), if (d.photosUpload) d.email else "${d.email} · Google asks once",
+                    d.availableBytes?.toLongOrNull(), dest?.id == d.id) { onDest(d.id) }
             }
         }
     }
