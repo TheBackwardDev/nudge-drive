@@ -313,10 +313,10 @@ export function registerFreeUp(router: Router) {
       const dests = await destinations(req.user!.id, account.id)
       // Google Photos copied out earlier (they still need deleting in Google Photos to free the space).
       const photosDir = await prisma.folder.findFirst({ where: { userId: req.user!.id, name: photosFolderName(account.email), parentId: null, deletedAt: null }, select: { id: true } })
-      const inDrive = photosDir ? await prisma.file.findMany({ where: { userId: req.user!.id, folderId: photosDir.id, status: 'active' }, select: { sizeBytes: true, takenAt: true } }) : []
+      const copiedToDrive = photosDir ? await prisma.file.findMany({ where: { userId: req.user!.id, folderId: photosDir.id, status: 'active' }, select: { sizeBytes: true, takenAt: true } }) : []
       // ...and the ones copied into another account's Google Photos.
-      const inPhotos = await prisma.photoAlbumItem.findMany({ where: { album: { userId: req.user!.id }, deviceKey: { startsWith: photosKeyPrefix(account.id) } }, select: { sizeBytes: true, takenAt: true } })
-      const copiedAll = [...inDrive, ...inPhotos]
+      const copiedToPhotos = await prisma.photoAlbumItem.findMany({ where: { album: { userId: req.user!.id }, deviceKey: { startsWith: photosKeyPrefix(account.id) } }, select: { sizeBytes: true, takenAt: true } })
+      const copiedAll = [...copiedToDrive, ...copiedToPhotos]
       const takenTimes = copiedAll.map((f) => f.takenAt).filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())
 
       return res.json({
